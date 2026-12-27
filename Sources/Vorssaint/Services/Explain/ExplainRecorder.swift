@@ -46,6 +46,9 @@ final class ExplainRecorder {
     /// Mutes the sound output while recording (Settings › Capture).
     private let outputMute = ExplainOutputMute()
     let toolbar = ExplainToolbar()
+    private let sounds = ExplainSounds()
+    /// When the start tick can't be heard any more (uptime); nil until known.
+    private var quietAt: TimeInterval?
     private var clock: ExplainClock?
     private var feed: ExplainScreenFeed?
     private var sampler: ExplainFrameSampler?
@@ -92,6 +95,7 @@ final class ExplainRecorder {
     init() {
         Self.isMade = true
         toolbar.onAction = { [weak self] action in self?.handle(action) }
+        toolbar.chatProjects = { (ExplainGhost.knownProjects, ExplainGhost.defaultProject()) }
     }
 
     /// At launch: recovers unfinished takes, if there are any.
@@ -177,7 +181,15 @@ final class ExplainRecorder {
             return
         }
         workFolder = work
+        quietAt = nil
+        sounds.play(.start) { [weak self] time in
+            guard let self else { return }
+            self.quietAt = time
+            self.audio?.setSilentUntil(time)
+            if self.state == .recording { self.muteWhenQuiet() }
+        }
         toolbar.show()
+        ExplainGhost.refreshProjects()
 
         let feed = ExplainScreenFeed()
         self.feed = feed
@@ -201,11 +213,7 @@ final class ExplainRecorder {
         language = ExplainLanguage.saved(UserDefaults.standard.string(forKey: DefaultsKey.captureExplainLanguage))
         let clock = ExplainClock(start: ProcessInfo.processInfo.systemUptime)
         self.clock = clock
-        // Music and alert sounds stay quiet while he explains (kept over
-        // pause and start over; put back when the take ends).
-        if mutesSound, UserDefaults.standard.bool(forKey: DefaultsKey.captureExplainMutesSound) {
-            outputMute.mute()
-        }
+        muteWhenQuiet()
 
         // The voice goes to disk as plain PCM in a CAF file: unlike an .m4a
         // being written, it can still be read if the app dies mid-take.
@@ -220,7 +228,8 @@ final class ExplainRecorder {
             let microphone = ExplainMicrophone.choose()
             micName = microphone.name
             if let recorder = ExplainVoiceRecorder(url: work.appendingPathComponent(ExplainJournal.voiceFile),
-                                                   microphone: microphone) {
+                                                   microphone: microphone,
+                                                   silentUntil: quietAt ?? .infinity) {
                 audio = recorder
                 micName = recorder.microphone.name
                 voiceName = ExplainJournal.voiceFile
@@ -277,6 +286,23 @@ final class ExplainRecorder {
         info["claimedBy"] = claimedBy
         requestedBy = nil
         ExplainBridge.post(ExplainBridge.started, info)
+    }
+
+    /// Music and alert sounds stay quiet while he explains (kept over pause
+    /// and start over; put back when the take ends). Waits for the start tick.
+    private func muteWhenQuiet() {
+        guard mutesSound, UserDefaults.standard.bool(forKey: DefaultsKey.captureExplainMutesSound),
+              let quietAt else { return }
+        let wait = quietAt - ProcessInfo.processInfo.systemUptime
+        guard wait > 0 else { return outputMute.mute() }
+        let clock = self.clock
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                // Not once this take has ended: nobody would unmute it.
+                guard let self, let clock, self.clock === clock else { return }
+                self.outputMute.mute()
+            }
+        }
     }
 
     // MARK: - Other apps
@@ -339,6 +365,8 @@ final class ExplainRecorder {
         guard state == .recording else { return }
         switch action {
         case .stop: stop()
+        case .newChat(let project): stop(sendingTo: .some(project))
+        case .choosingChat: pen.isLatched = false
         case .pause: setPaused(!(clock?.isPaused ?? false))
         case .pen: pen.isLatched.toggle()
         case .restart: restart()
@@ -370,7 +398,7 @@ final class ExplainRecorder {
         let ended = endCapture()
         if let work = workFolder { try? FileManager.default.removeItem(at: work) }
         workFolder = nil
-        toolbar.hide()
+        closeBar()
         state = .idle
         announceEnd("discarded")
         claimedBy = nil
@@ -449,7 +477,14 @@ final class ExplainRecorder {
 
     // MARK: - Stop
 
-    private func stop() {
+    private func closeBar() {
+        toolbar.hide()
+        sounds.play(.end)
+    }
+
+    /// `newChat` set: the recording starts a new chat in Ghost instead of
+    /// being pasted (inner nil: the project open there).
+    private func stop(sendingTo newChat: ExplainGhost.Project?? = nil) {
         guard state == .recording, let work = workFolder else { return }
         state = .processing
         toolbar.model.isSaving = true
@@ -477,10 +512,15 @@ final class ExplainRecorder {
                 self.onFinish?(nil)
                 return
             }
-            self.deliver(file: markdown.file)
-            self.toolbar.hide()
+            if let newChat {
+                self.announceEnd("saved", file: markdown.file)
+                await self.sendToGhost(markdown, project: newChat)
+            } else {
+                self.deliver(file: markdown.file)
+                self.closeBar()
+                self.announceEnd("saved", file: markdown.file)
+            }
             self.state = .idle
-            self.announceEnd("saved", file: markdown.file)
             self.claimedBy = nil
             self.onFinish?(markdown.file)
         }
@@ -682,12 +722,32 @@ final class ExplainRecorder {
 
     // MARK: - Deliver
 
+    /// Starts a new Ghost chat with the saved recording. If that fails the
+    /// file is copied, as after a normal stop, so it can be pasted by hand.
+    private func sendToGhost(_ recording: (text: String, file: URL), project: ExplainGhost.Project?) async {
+        let title = ExplainSupport.chatTitle(
+            markdown: recording.text, fallback: recording.file.deletingPathExtension().lastPathComponent)
+        do {
+            try await ExplainGhost.send(file: recording.file, title: title, to: project) { [weak self] word in
+                self?.toolbar.model.savingLabel = word
+            }
+            closeBar()
+        } catch {
+            deliver(file: recording.file, pastes: false)
+            closeBar()
+            NSSound.beep()
+            Notifier.post(title: "Couldn’t start a Ghost chat",
+                          body: "\(error.localizedDescription) Your recording is saved and copied: "
+                              + "paste it into a chat with ⌘V.")
+        }
+    }
+
     /// Copies `recording.md` the way Finder copies a file (its URL, with
     /// the file name as the text), so a chat box such as Ghost's attaches it
     /// as one file instead of a wall of text; a terminal pastes its path.
     /// Then pastes it if the app in front has a text box with the caret in
     /// it. The file stays on the clipboard either way.
-    private func deliver(file: URL) {
+    private func deliver(file: URL, pastes: Bool = true) {
         pasteboard.clearContents()
         pasteboard.declareVorssaintSource()
         let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
@@ -699,7 +759,7 @@ final class ExplainRecorder {
         pasteboard.setPropertyList([file.path], forType: filenames)
         pasteboard.setString(file.lastPathComponent, forType: .string)
         // Another app (Timeline) posts it itself: pasting would add it twice.
-        guard claimedBy == nil, pastesIntoTextBox, let app = NSWorkspace.shared.frontmostApplication,
+        guard pastes, claimedBy == nil, pastesIntoTextBox, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         let pid = app.processIdentifier
         let electron = ExplainPasteTarget.isElectron(app)

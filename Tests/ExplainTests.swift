@@ -14,7 +14,44 @@ enum ExplainTests {
         [UInt8](repeating: value, count: ExplainSupport.signatureSize.width * ExplainSupport.signatureSize.height)
     }
 
+    static func newChat(_ suite: TestSuite) {
+        func silent(_ until: TimeInterval) -> Int {
+            ExplainSupport.silentSamples(count: 2_400, rate: 24_000, endingAt: 10, silentUntil: until)
+        }
+        suite.expect(silent(0) == 0 && silent(9.9) == 0, "sound after the start tick is kept")
+        suite.expect(silent(9.95) == 1_200, "a buffer half inside the start tick is half silent")
+        suite.expect(silent(10) == 2_400 && silent(.infinity) == 2_400, "a buffer inside the start tick is silent")
+
+        let code = ExplainSupport.ChatProject(id: "1", title: "Code")
+        let old = ExplainSupport.ChatProject(id: "2", title: "Code / Old")
+        let launch = ExplainSupport.ChatProject(id: "3", title: "Channel Launch")
+        let all = [code, old, launch]
+        func pick(_ titles: [String], _ last: String? = nil) -> String? {
+            ExplainSupport.chatProject(among: all, windowTitles: titles, lastUsed: last)?.id
+        }
+        suite.expect(pick(["", "Ghost (Beta)", "Channel Launch / Shorts timeline composer"], "1") == "3",
+                     "a new chat lands in the project open in Ghost")
+        suite.expect(pick(["Code / Old / Fix"]) == "2", "the longest project name wins")
+        suite.expect(pick(["Working: Fix it - Code"], "3") == "1", "Ghost's screen reader title is read too")
+        suite.expect(pick(["Ghost"], "3") == "3", "without an open chat the last used project is taken")
+        suite.expect(pick([], "gone") == "1", "a project that is gone falls back to the first")
+        suite.expect(ExplainSupport.chatProject(among: [], windowTitles: ["Code / x"], lastUsed: "1") == nil,
+                     "no projects, no guess")
+
+        let text = "Screen recording\n\nIn: Ghost\n\n[0:00] Okay, so.\n![0:00](/a b/01.jpg)\n\n"
+            + "[0:03] The bar at the bottom should have a much smaller shadow than it has now."
+        suite.expect(ExplainSupport.chatTitle(markdown: text, fallback: "x")
+                     == "The bar at the bottom should have a much smaller shadow than…",
+                     "a new chat is named after the first real sentence")
+        suite.expect(ExplainSupport.chatTitle(markdown: "[0:00] Fix.\n(No speech was heard.)", fallback: "recording-1")
+                     == "recording-1", "without one it is named after the file")
+        suite.expect(ExplainSupport.isGhostNotRunning("No running Ghost server uses /x. Start Ghost, then retry.")
+                     && !ExplainSupport.isGhostNotRunning("No Ghost project matches 'x'."),
+                     "only a closed Ghost is waited for")
+    }
+
     static func run(_ suite: TestSuite) {
+        newChat(suite)
         let words: [ExplainSupport.Word] = [
             .init(start: 0.0, end: 0.3, text: "So"),
             .init(start: 0.3, end: 0.6, text: " open"),

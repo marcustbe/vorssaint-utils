@@ -32,7 +32,9 @@ final class ExplainScreenFeed: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Starts a stream on every display, leaving out the given windows (the
     /// ring that follows the pointer). Throws when none could start.
     func start(excludingWindowNumbers excluded: [Int]) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Off-screen windows too: the bar only just opened, and one missing
+        // from this list would show in every frame.
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let hidden = content.windows.filter { excluded.contains(Int($0.windowID)) }
         var started = 0
         var lastError: Error?

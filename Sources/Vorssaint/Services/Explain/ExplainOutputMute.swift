@@ -171,7 +171,11 @@ final class ExplainOutputMute {
 
     // MARK: - Core Audio
 
-    private static func globalAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    nonisolated static var outputIsBluetooth: Bool {
+        systemDevice(kAudioHardwarePropertyDefaultOutputDevice).map(isBluetooth) ?? false
+    }
+
+    nonisolated private static func globalAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
     }
@@ -192,7 +196,7 @@ final class ExplainOutputMute {
         return [main, volumeAddress(1), volumeAddress(2)]
     }
 
-    private static func systemDevice(_ selector: AudioObjectPropertySelector) -> AudioDeviceID? {
+    nonisolated private static func systemDevice(_ selector: AudioObjectPropertySelector) -> AudioDeviceID? {
         var address = globalAddress(selector)
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -223,7 +227,7 @@ final class ExplainOutputMute {
         return device
     }
 
-    private static func isBluetooth(_ device: AudioDeviceID) -> Bool {
+    nonisolated private static func isBluetooth(_ device: AudioDeviceID) -> Bool {
         ExplainMic.Kind(transportType: ExplainMicrophone.transportType(of: device)) == .bluetooth
     }
 

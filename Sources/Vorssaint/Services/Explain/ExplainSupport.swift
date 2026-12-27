@@ -21,6 +21,70 @@ enum ExplainSupport {
                        y: min(max(y, to.minY), max(to.minY, to.maxY - bar.height)).rounded())
     }
 
+    /// How many samples at the start of a buffer were heard before
+    /// `silentUntil`, for a buffer that ends at `end` (both uptime).
+    static func silentSamples(count: Int, rate: Double, endingAt end: TimeInterval, silentUntil: TimeInterval) -> Int {
+        let seconds = silentUntil - (end - Double(count) / rate)
+        guard seconds > 0 else { return 0 }
+        return seconds * rate >= Double(count) ? count : Int((seconds * rate).rounded(.up))
+    }
+
+    // MARK: - New chat in Ghost
+
+    struct ChatProject: Codable, Equatable {
+        var id: String
+        var title: String
+    }
+
+    /// The project whose chat is open in Ghost ("Channel Launch / Shorts
+    /// timeline composer" in its window title), else the last one used,
+    /// else the first.
+    static func chatProject(among projects: [ChatProject], windowTitles: [String],
+                            lastUsed: String?) -> ChatProject? {
+        // Longest name first, so "Code / Old" wins over "Code".
+        let byLength = projects.sorted { $0.title.count > $1.title.count }
+        for title in windowTitles {
+            // The second form is Ghost's title for screen readers.
+            if let open = byLength.first(where: { title.hasPrefix("\($0.title) / ") || title.hasSuffix(" - \($0.title)") }) {
+                return open
+            }
+        }
+        return projects.first { $0.id == lastUsed } ?? projects.first
+    }
+
+    /// Names the chat after the first thing said that is more than a word or
+    /// two, since the attached file's name says nothing.
+    static func chatTitle(markdown: String, fallback: String) -> String {
+        for line in markdown.split(separator: "\n") {
+            guard line.hasPrefix("["), let close = line.firstIndex(of: "]"),
+                  line[line.index(after: line.startIndex)..<close].allSatisfy({ $0.isNumber || $0 == ":" }) else { continue }
+            let words = line[line.index(after: close)...].split(separator: " ")
+            guard words.count >= 4 else { continue }
+            var title = ""
+            for word in words {
+                guard title.count + word.count < 60 else { return title + "…" }
+                title += (title.isEmpty ? "" : " ") + word
+            }
+            return title
+        }
+        return fallback
+    }
+
+    /// `t3`'s words for a Ghost that is closed or still starting.
+    static func isGhostNotRunning(_ message: String) -> Bool {
+        message.contains("No running Ghost server") || message.contains("Could not reach the Ghost server")
+    }
+
+    /// What went wrong, short enough for a notification.
+    static func ghostError(_ message: String) -> String {
+        // The tool's own complaint about a command or option it doesn't know.
+        if message.contains("ERRORS") || message.localizedCaseInsensitiveContains("unrecognized") {
+            return "This version of Ghost can’t take recordings yet."
+        }
+        let line = message.split(separator: "\n").last.map(String.init) ?? ""
+        return line.isEmpty ? "Ghost refused it." : String(line.prefix(200))
+    }
+
     /// A picture taken while recording, before it is chosen or marked.
     struct Frame: Equatable {
         /// Seconds since the recording started.

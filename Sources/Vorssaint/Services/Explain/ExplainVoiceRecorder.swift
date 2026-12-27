@@ -108,9 +108,11 @@ final class ExplainVoiceRecorder {
     private var queue: AudioQueueRef?
     private var isPaused = false
 
-    /// Starts recording; nil when no microphone could be opened.
-    init?(url: URL, microphone: ExplainMicrophone.Choice) {
+    /// Starts recording; nil when no microphone could be opened. What it
+    /// hears before `silentUntil` (uptime) is written as silence.
+    init?(url: URL, microphone: ExplainMicrophone.Choice, silentUntil: TimeInterval = 0) {
         guard let writer = Writer(url: url) else { return nil }
+        writer.setSilentUntil(silentUntil)
         self.url = url
         self.microphone = microphone
         self.writer = writer
@@ -136,6 +138,9 @@ final class ExplainVoiceRecorder {
         writer.touch()
         if let queue { AudioQueueStart(queue, nil) }
     }
+
+    /// See `init`: once it is known when the start tick is over.
+    func setSilentUntil(_ uptime: TimeInterval) { writer.setSilentUntil(uptime) }
 
     func stop() {
         closeQueue()
@@ -218,6 +223,7 @@ final class ExplainVoiceRecorder {
             var file: AudioFileID?
             var offset: Int64 = 0
             var peak = 0
+            var silentUntil: TimeInterval = 0
             var lastData = ProcessInfo.processInfo.systemUptime
         }
         private let state: OSAllocatedUnfairLock<State>
@@ -238,12 +244,20 @@ final class ExplainVoiceRecorder {
             state.withLockUnchecked { $0.lastData = ProcessInfo.processInfo.systemUptime }
         }
 
+        func setSilentUntil(_ uptime: TimeInterval) {
+            state.withLockUnchecked { $0.silentUntil = uptime }
+        }
+
         func write(_ data: UnsafeMutableRawPointer, bytes: UInt32) {
             guard bytes > 0 else { return }
+            let samples = UnsafeMutableBufferPointer(start: data.assumingMemoryBound(to: Int16.self), count: Int(bytes) / 2)
+            // The buffer ends about now, so its start lies its length back.
+            let blank = ExplainSupport.silentSamples(count: samples.count, rate: sampleRate,
+                                                     endingAt: ProcessInfo.processInfo.systemUptime,
+                                                     silentUntil: state.withLockUnchecked { $0.silentUntil })
+            for index in 0..<blank { samples[index] = 0 }
             var peak = 0
-            for sample in UnsafeBufferPointer(start: data.assumingMemoryBound(to: Int16.self), count: Int(bytes) / 2) {
-                peak = max(peak, abs(Int(sample)))
-            }
+            for sample in samples { peak = max(peak, abs(Int(sample))) }
             state.withLockUnchecked { state in
                 state.lastData = ProcessInfo.processInfo.systemUptime
                 state.peak = max(state.peak, peak)

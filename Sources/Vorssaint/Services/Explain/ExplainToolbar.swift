@@ -45,14 +45,21 @@ final class ExplainClock: @unchecked Sendable {
 }
 
 /// The small bar that floats at the bottom of the screen while Explain
-/// records (after Loom's control bar): stop with the running time, pause,
-/// pen, start over and throw away. It is left out of the frames, never takes
+/// records (after Loom's control bar): stop with the running time, stop and
+/// start a new Ghost chat with the recording, pause, pen, start over and throw away. It is left out of the frames, never takes
 /// the keyboard or comes forward, so the paste at the end still lands in
-/// the app you were in. Drag it by its grip. Plain AppKit views: SwiftUI
+/// the app you were in. Drag it from anywhere, its
+/// buttons too. It pops in and out. Plain AppKit views: SwiftUI
 /// buttons in a panel that is never key dropped clicks after the first few.
 @MainActor
 final class ExplainToolbar {
-    enum Action { case stop, pause, pen, restart, discard }
+    enum Action: Equatable {
+        case stop, pause, pen, restart, discard
+        /// Stop and start a new Ghost chat (nil: in the project open there).
+        case newChat(ExplainGhost.Project?)
+        /// The project menu is about to open.
+        case choosingChat
+    }
 
     @MainActor
     final class Model {
@@ -62,6 +69,8 @@ final class ExplainToolbar {
         var canDraw = true { didSet { if canDraw != oldValue { onChange?() } } }
         /// After stop, while the voice is turned into text.
         var isSaving = false { didSet { if isSaving != oldValue { onChange?() } } }
+        /// The word beside the spinner.
+        var savingLabel = "Saving" { didSet { if savingLabel != oldValue { onChange?() } } }
         /// Time left in the last minute before the length limit, else nil.
         var remaining: TimeInterval? {
             didSet { if remaining.map(Int.init) != oldValue.map(Int.init) { onChange?() } }
@@ -74,9 +83,14 @@ final class ExplainToolbar {
     }
 
     var onAction: ((Action) -> Void)?
+    /// Ghost's projects and the one a new chat lands in by default.
+    var chatProjects: (() -> (all: [ExplainGhost.Project], current: ExplainGhost.Project?))?
     var windowNumber: Int? { panel?.windowNumber }
     /// Where the bar is on screen (Cocoa coordinates), nil while hidden.
-    var frame: NSRect? { panel?.isVisible == true ? panel?.frame : nil }
+    var frame: NSRect? {
+        guard let panel, panel.isVisible, !isClosing else { return nil }
+        return Self.bar(in: panel.frame)
+    }
     let model = Model()
 
     /// The headless probe puts the bar below the desktop picture.
@@ -84,10 +98,16 @@ final class ExplainToolbar {
     private static let bottomGap: CGFloat = 28
     private static let height: CGFloat = 48
     private static let inset: CGFloat = 6
+    /// Clear room around the bar in its window, for the pop's overshoot.
+    private static let margin: CGFloat = 12
+
+    private static func bar(in window: NSRect) -> NSRect { window.insetBy(dx: margin, dy: margin) }
 
     private var panel: NSPanel?
+    private var isClosing = false
     private var confirmTimer: Timer?
     private var stopButton: BarButton?
+    private var chatButton: BarButton?
     private var pauseButton: BarButton?
     private var penButton: BarButton?
     private var restartButton: BarButton?
@@ -102,38 +122,89 @@ final class ExplainToolbar {
         model.isPaused = false
         model.isPenOn = false
         model.isSaving = false
+        model.savingLabel = "Saving"
         model.remaining = nil
         model.confirming = nil
         let panel = self.panel ?? makePanel()
         self.panel = panel
         refresh()
-        let size = panel.frame.size
+        let size = Self.bar(in: panel.frame).size
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
             ?? NSScreen.main ?? NSScreen.screens.first
         if let visible = screen?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(),
-                                         y: visible.minY + Self.bottomGap))
+            place(panel, at: NSPoint(x: (visible.midX - size.width / 2).rounded(),
+                                     y: visible.minY + Self.bottomGap))
         }
+        isClosing = false
+        panel.ignoresMouseEvents = false
+        pop(panel, open: true)
         panel.orderFrontRegardless()
+    }
+
+    private func place(_ panel: NSPanel, at barOrigin: NSPoint) {
+        panel.setFrameOrigin(NSPoint(x: barOrigin.x - Self.margin, y: barOrigin.y - Self.margin))
+    }
+
+    /// Pops the bar in (a small spring up from 80%) or out (quickly down and
+    /// away). With Reduce Motion it only fades. Only the layer moves: the
+    /// window is on screen at once, so the frames can leave it out.
+    private func pop(_ panel: NSPanel, open: Bool, then done: (() -> Void)? = nil) {
+        guard let layer = panel.contentView?.layer else { done?(); return }
+        layer.removeAllAnimations()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let (width, height) = (layer.bounds.width / 2, layer.bounds.height / 2)
+        var small = CATransform3DMakeTranslation(width, height, 0)
+        small = CATransform3DScale(small, 0.8, 0.8, 1)
+        small = CATransform3DTranslate(small, -width, -height, 0)
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(done)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = open ? 0 : 1
+        fade.toValue = open ? 1 : 0
+        fade.duration = open ? 0.12 : 0.15
+        fade.fillMode = .both
+        fade.isRemovedOnCompletion = open
+        layer.add(fade, forKey: "fade")
+        if !reduced {
+            let scale: CABasicAnimation
+            if open {
+                let spring = CASpringAnimation(keyPath: "transform")
+                spring.stiffness = 420
+                spring.damping = 24
+                spring.duration = spring.settlingDuration
+                scale = spring
+            } else {
+                scale = CABasicAnimation(keyPath: "transform")
+                scale.duration = 0.15
+                scale.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            }
+            scale.fromValue = open ? small : CATransform3DIdentity
+            scale.toValue = open ? CATransform3DIdentity : small
+            scale.fillMode = .both
+            scale.isRemovedOnCompletion = open
+            layer.add(scale, forKey: "scale")
+        }
+        CATransaction.commit()
     }
 
     /// Moves the bar along when the pointer goes to another screen, to the
     /// same spot there. Waits while a button is held, so it never leaves
     /// during its own drag, a pen stroke or a window being carried over.
     func follow(pointer: NSPoint, buttonsHeld: Bool) {
-        guard !buttonsHeld, let panel, panel.isVisible else { return }
+        guard !buttonsHeld, let panel, let bar = frame else { return }
         let screens = NSScreen.screens
-        let middle = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let middle = NSPoint(x: bar.midX, y: bar.midY)
         guard let target = screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
               !NSMouseInRect(middle, target.frame, false) else { return }
         if let current = screens.first(where: { NSMouseInRect(middle, $0.frame, false) }) {
-            panel.setFrameOrigin(ExplainSupport.barOrigin(bar: panel.frame, from: current.visibleFrame,
-                                                          to: target.visibleFrame))
+            place(panel, at: ExplainSupport.barOrigin(bar: bar, from: current.visibleFrame,
+                                                      to: target.visibleFrame))
         } else {
             // Its screen was unplugged.
             let visible = target.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: (visible.midX - panel.frame.width / 2).rounded(),
-                                         y: visible.minY + Self.bottomGap))
+            place(panel, at: NSPoint(x: (visible.midX - bar.width / 2).rounded(),
+                                     y: visible.minY + Self.bottomGap))
         }
     }
 
@@ -141,7 +212,48 @@ final class ExplainToolbar {
         confirmTimer?.invalidate()
         confirmTimer = nil
         model.confirming = nil
-        panel?.orderOut(nil)
+        guard let panel, panel.isVisible, !isClosing else { return }
+        isClosing = true
+        panel.ignoresMouseEvents = true
+        pop(panel, open: false) { [weak self] in
+            MainActor.assumeIsolated {
+                // Not when a new take brought it back meanwhile.
+                guard let self, self.isClosing else { return }
+                self.isClosing = false
+                panel.orderOut(nil)
+            }
+        }
+    }
+
+    /// Right-click on the new chat button: pick the project it lands in.
+    private func showChatMenu(from button: NSView) {
+        guard let (projects, current) = chatProjects?(), !projects.isEmpty else { return }
+        onAction?(.choosingChat)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: "New chat in"))
+        for project in projects {
+            let item = ActionItem(title: project.title) { [weak self] in self?.tapped(.newChat(project)) }
+            item.state = project == current ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: menu.items.last, at: NSPoint(x: 0, y: button.bounds.maxY + 28), in: button)
+    }
+
+    private final class ActionItem: NSMenuItem {
+        private let run: () -> Void
+        init(title: String, run: @escaping () -> Void) {
+            self.run = run
+            super.init(title: title, action: #selector(fire), keyEquivalent: "")
+            target = self
+        }
+        required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        @objc private func fire() { run() }
+    }
+
+    private func updateChatTip() {
+        let place = chatProjects?().current.map { " in \($0.title)" } ?? ""
+        chatButton?.toolTip = "Stop and send to a new Ghost chat\(place). Right-click to pick the project."
     }
 
     /// Throw away takes a second click within three seconds (the button
@@ -174,7 +286,7 @@ final class ExplainToolbar {
     }
 
     private func refresh() {
-        stopButton?.title = model.isSaving ? "Saving"
+        stopButton?.title = model.isSaving ? model.savingLabel
             : model.remaining.map { Self.clock($0.rounded(.up)) + " left" } ?? Self.clock(model.elapsed)
         if !model.isSaving, model.remaining == nil, model.micWarning != nil {
             stopButton?.title = Self.clock(model.elapsed) + " · No mic sound"
@@ -183,6 +295,9 @@ final class ExplainToolbar {
         stopButton?.dimmedTitle = model.isPaused || model.isSaving
         stopButton?.isBusy = model.isSaving
         stopButton?.isEnabled = !model.isSaving
+        chatButton?.isEnabled = !model.isSaving
+        // Grey until there is something to send, then blue, as in a chat box.
+        chatButton?.style = model.elapsed >= 1 && !model.isSaving ? .selected : .plain
         pauseButton?.isEnabled = !model.isSaving
         restartButton?.isEnabled = !model.isSaving
         discardButton?.isEnabled = !model.isSaving
@@ -201,7 +316,7 @@ final class ExplainToolbar {
     private func fitPanel() {
         guard let panel, let row = panel.contentView.flatMap(Self.stack(in:)) else { return }
         row.layoutSubtreeIfNeeded()
-        let width = row.fittingSize.width
+        let width = row.fittingSize.width + Self.margin * 2
         guard abs(width - panel.frame.width) > 0.5 else { return }
         let frame = NSRect(x: (panel.frame.midX - width / 2).rounded(), y: panel.frame.minY,
                            width: width, height: panel.frame.height)
@@ -223,6 +338,9 @@ final class ExplainToolbar {
         let side = Self.height - Self.inset * 2
         let stop = BarButton(kind: .stop, side: side) { [weak self] in self?.tapped(.stop) }
         stop.toolTip = "Stop and send (⌘⇧6)"
+        let chat = BarButton(kind: .send, side: side) { [weak self] in self?.tapped(.newChat(nil)) }
+        chat.onHover = { [weak self] in self?.updateChatTip() }
+        chat.onRightClick = { [weak self, weak chat] in if let chat { self?.showChatMenu(from: chat) } }
         let pause = BarButton(kind: .icon("pause.fill"), side: side) { [weak self] in self?.tapped(.pause) }
         let pen = BarButton(kind: .icon("pencil.and.scribble"), side: side) { [weak self] in self?.tapped(.pen) }
         pen.toolTip = "Draw on the screen (\(ExplainPenKey.toggleShortcut), or hold the pen key)"
@@ -230,21 +348,21 @@ final class ExplainToolbar {
         restart.toolTip = "Start over"
         let discard = BarButton(kind: .icon("trash"), side: side) { [weak self] in self?.tapped(.discard) }
         (stopButton, pauseButton, penButton, restartButton, discardButton) = (stop, pause, pen, restart, discard)
+        chatButton = chat
+        updateChatTip()
 
-        let grip = GripView()
-        grip.toolTip = "Drag to move"
-        let row = NSStackView(views: [grip, stop, Divider(), pause, pen, Divider(), restart, discard])
+        let row = NSStackView(views: [stop, Divider(), pause, pen, Divider(), restart, discard, Divider(), chat])
         row.orientation = .horizontal
         row.spacing = 2
         row.alignment = .centerY
         row.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
-        row.setCustomSpacing(4, after: grip)
         row.translatesAutoresizingMaskIntoConstraints = false
         stop.title = Self.clock(0)
         let width = row.fittingSize.width
 
-        let frame = NSRect(x: 0, y: 0, width: width, height: Self.height)
-        let panel = BarPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+        let window = NSRect(x: 0, y: 0, width: width + Self.margin * 2, height: Self.height + Self.margin * 2)
+        let frame = Self.bar(in: window)
+        let panel = BarPanel(contentRect: window, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -260,7 +378,7 @@ final class ExplainToolbar {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: frame)
             glass.cornerRadius = Self.height / 2
-            let content = NSView(frame: frame)
+            let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
             glass.contentView = content
             content.addSubview(row)
             background = glass
@@ -277,8 +395,17 @@ final class ExplainToolbar {
             background = effect
             pin(row, to: effect)
         }
-        panel.contentView = background
-        panel.setContentSize(frame.size)
+        background.autoresizingMask = [.width, .height]
+        let container = NSView(frame: window)
+        container.wantsLayer = true
+        container.addSubview(background)
+        panel.contentView = container
+        panel.setContentSize(window.size)
+        panel.onDragStart = { [weak self] in
+            guard let self else { return }
+            for button in [self.stopButton, self.chatButton, self.pauseButton, self.penButton,
+                           self.restartButton, self.discardButton] { button?.cancelPress() }
+        }
         return panel
     }
 
@@ -291,17 +418,55 @@ final class ExplainToolbar {
         ])
     }
 
-    /// Takes clicks without coming forward or taking the keyboard.
-    private final class BarPanel: NSPanel {
+    /// Takes clicks without coming forward or taking the keyboard. A press
+    /// anywhere that moves more than a few points drags the bar; one that
+    /// doesn't is a click for the button under it.
+    final class BarPanel: NSPanel {
+        /// The probe's stand-in for the real pointer.
+        static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+        private static let threshold: CGFloat = 4
+
+        var onDragStart: (() -> Void)?
+        private var press: (pointer: NSPoint, origin: NSPoint)?
+        private var isDragging = false
+
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
+
+        override func sendEvent(_ event: NSEvent) {
+            switch event.type {
+            case .leftMouseDown:
+                press = (Self.pointer(), frame.origin)
+                isDragging = false
+            case .leftMouseDragged:
+                guard let press else { break }
+                let now = Self.pointer()
+                let moved = NSPoint(x: now.x - press.pointer.x, y: now.y - press.pointer.y)
+                if !isDragging {
+                    guard hypot(moved.x, moved.y) > Self.threshold else { return }
+                    isDragging = true
+                    onDragStart?()
+                }
+                setFrameOrigin(NSPoint(x: press.origin.x + moved.x, y: press.origin.y + moved.y))
+                return
+            case .leftMouseUp:
+                press = nil
+                if isDragging {
+                    isDragging = false
+                    return
+                }
+            default:
+                break
+            }
+            super.sendEvent(event)
+        }
     }
 }
 
 /// One round button of the bar: an SF Symbol, or the red stop dot with the
-/// running time. Hover and press fills as on Vorssaint's other panels.
+/// running time, or the round send arrow. Hover and press fills as on Vorssaint's other panels.
 private final class BarButton: NSView {
-    enum Kind { case icon(String), stop }
+    enum Kind { case icon(String), stop, send }
     enum Style { case plain, selected, warning }
 
     var symbol: String = "" { didSet { if symbol != oldValue { needsDisplay = true } } }
@@ -343,10 +508,13 @@ private final class BarButton: NSView {
             needsDisplay = true
         }
     }
+    var onHover: (() -> Void)?
+    var onRightClick: (() -> Void)?
     private var spinTimer: Timer?
     private var spin: CGFloat = 0
 
     private let kind: Kind
+    private var isSend: Bool { if case .send = kind { return true } else { return false } }
     private let side: CGFloat
     private let action: () -> Void
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
@@ -359,7 +527,11 @@ private final class BarButton: NSView {
         self.kind = kind
         self.side = side
         self.action = action
-        if case .icon(let name) = kind { symbol = name }
+        switch kind {
+        case .icon(let name): symbol = name
+        case .send: symbol = "arrow.up"
+        case .stop: break
+        }
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -373,6 +545,8 @@ private final class BarButton: NSView {
             guard let label else { return NSSize(width: side, height: side) }
             let text = (label as NSString).size(withAttributes: [.font: Self.labelFont]).width
             return NSSize(width: (12 + 16 + 5 + text + 14).rounded(.up), height: side)
+        case .send:
+            return NSSize(width: side, height: side)
         case .stop:
             // Width for "00:00" so the bar never changes size as time runs;
             // wider only for a longer title ("0:04 · No mic sound").
@@ -391,7 +565,10 @@ private final class BarButton: NSView {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        onHover?()
+    }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func mouseDown(with event: NSEvent) {
@@ -399,31 +576,39 @@ private final class BarButton: NSView {
         pressed = true
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard isEnabled else { return }
-        pressed = bounds.contains(convert(event.locationInWindow, from: nil))
+    override func rightMouseDown(with event: NSEvent) {
+        guard isEnabled, let onRightClick else { return }
+        onRightClick()
     }
 
+    /// The press turned into a drag of the whole bar.
+    func cancelPress() { pressed = false }
+
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, pressed else { return }
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         pressed = false
         if inside { action() }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        // The send arrow's disc is smaller, with room around it.
+        let area = isSend ? bounds.insetBy(dx: 3, dy: 3) : bounds
+        let shape = NSBezierPath(roundedRect: area, xRadius: area.height / 2, yRadius: area.height / 2)
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let red = ExplainPointerHalo.ringColor
         switch style {
         case .selected:
-            NSColor.controlAccentColor.setFill()
+            (isSend ? NSColor.systemBlue : NSColor.controlAccentColor).setFill()
             shape.fill()
         case .warning:
             red.setFill()
             shape.fill()
         case .plain:
-            break
+            if isSend {
+                (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).setFill()
+                shape.fill()
+            }
         }
         if isEnabled, pressed || hovering {
             let amount: CGFloat = pressed ? (dark ? 0.24 : 0.16) : (dark ? 0.10 : 0.07)
@@ -456,8 +641,8 @@ private final class BarButton: NSView {
             let size = text.size(withAttributes: attributes)
             text.draw(at: NSPoint(x: dot.maxX + 7, y: ((bounds.height - size.height) / 2).rounded()),
                       withAttributes: attributes)
-        case .icon:
-            let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        case .icon, .send:
+            let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: isSend ? .bold : .medium)
             guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
                 .withSymbolConfiguration(configuration) else { return }
             let tint: NSColor = style == .plain ? .labelColor : .white
@@ -492,23 +677,5 @@ private final class Divider: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.12)).setFill()
         NSRect(x: 3, y: 0, width: 1, height: bounds.height).fill()
-    }
-}
-
-/// Moves the bar when dragged: three short lines at its left end.
-private final class GripView: NSView {
-    override var intrinsicContentSize: NSSize { NSSize(width: 12, height: 22) }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.tertiaryLabelColor.setFill()
-        for index in 0..<3 {
-            let x = 2 + CGFloat(index) * 3.5
-            NSBezierPath(roundedRect: NSRect(x: x, y: 5, width: 1.5, height: bounds.height - 10),
-                         xRadius: 0.75, yRadius: 0.75).fill()
-        }
     }
 }
