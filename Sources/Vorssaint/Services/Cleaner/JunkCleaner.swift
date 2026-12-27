@@ -738,9 +738,9 @@ final class JunkCleaner: ObservableObject {
         let location = CFPreferencesCopyAppValue("location" as CFString,
                                                  "com.apple.screencapture" as CFString) as? String
         var paths = [CleanerSupport.screenshotFolder(location: location, home: home)]
-        if AppFeature.screenshot.isAvailable {
-            let stored = UserDefaults.standard.string(forKey: DefaultsKey.screenshotSaveFolder) ?? ""
-            paths.append(stored.isEmpty ? home + "/Desktop" : (stored as NSString).expandingTildeInPath)
+        if AppFeature.capture.isAvailable {
+            let stored = UserDefaults.standard.string(forKey: DefaultsKey.captureSaveFolder)
+            paths.append(CaptureSupport.saveFolder(saved: stored).path)
         }
         var seen = Set<String>()
         return paths

@@ -75,22 +75,22 @@ enum RecorderFeatureTests {
         suite.expect(AppFeature.screenRecorder.energyProfile == .idle,
                "the recorder costs nothing between recordings")
         suite.expect(FeatureVisibilitySupport.features(for: .screenshot)
-                == [.screenshot, .screenRecorder, .screenOCR, .colorPicker]
+                == [.capture, .screenRecorder, .colorPicker]
                 && pageVisible(.screenshot, available: [.screenRecorder])
-                && pageVisible(.screenshot, available: [.screenOCR])
+                && pageVisible(.screenshot, available: [.capture])
                 && pageVisible(.screenshot, available: [.colorPicker])
                 && !pageVisible(.screenshot, available: []),
                "every installed screen tool keeps the one Screen capture page")
-        suite.expect([AppFeature.screenshot, .screenRecorder, .screenOCR, .colorPicker]
+        suite.expect([AppFeature.capture, .screenRecorder, .colorPicker]
                 .allSatisfy { $0.settingsDestination.page == .screenshot },
                "every screen tool opens its mode inside the centralized Settings page")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.recorderShortcutEnabled)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.recorderShortcut)
-                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.screenOCRShortcutEnabled)
-                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.screenOCRShortcut)
+                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.captureShortcutsEnabled)
+                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.captureTextShortcut)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.colorPickerShortcutEnabled)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.colorPickerShortcut)
-                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.screenshotShortcutEnabled)
+                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.captureRegionShortcut)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.recorderQuality)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.recorderGIFSize)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.recorderMicrophone)

@@ -68,7 +68,7 @@ struct KeepAwakeEndTimePicker: View {
                 TimeDigitWheel(title: labels.minute, range: 60, value: part(.minute))
             }
 
-            Divider()
+            GlassDivider()
             HStack {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     Text(endSummary(now: context.date))

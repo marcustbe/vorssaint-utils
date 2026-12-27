@@ -78,7 +78,7 @@ struct PanelURLCleanerView: View {
                 .foregroundStyle(.tertiary)
             HStack(spacing: 6) {
                 TextField(l10n.s.urlCleanerInputPlaceholder, text: $input)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.panel)
                     .font(.system(size: 11))
                 Button {
                     clearInput()

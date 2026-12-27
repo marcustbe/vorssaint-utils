@@ -128,7 +128,7 @@ struct PanelHomebrewView: View {
                 Label(l10n.s.homebrewRefresh, systemImage: "arrow.clockwise")
                     .font(.system(size: 11, weight: .medium))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panelBordered)
             .controlSize(.small)
         }
         .frame(maxWidth: .infinity)
@@ -169,7 +169,7 @@ struct PanelHomebrewView: View {
                         Label(l10n.s.homebrewRefresh, systemImage: "arrow.clockwise")
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panelBordered)
                     .controlSize(.small)
                 }
             }
@@ -223,7 +223,7 @@ struct PanelHomebrewView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.small)
                 .help(l10n.s.homebrewCheckPackages)
                 .disabled(homebrew.isBusy)
@@ -234,7 +234,7 @@ struct PanelHomebrewView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.small)
                 .help(l10n.s.homebrewUpdateHomebrew)
                 .disabled(homebrew.isBusy)
@@ -269,7 +269,7 @@ struct PanelHomebrewView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.small)
                 .help(l10n.s.homebrewUpgradeAll)
                 .disabled(homebrew.isBusy)
@@ -336,7 +336,7 @@ struct PanelHomebrewView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(Capsule().fill(Color.primary.opacity(0.07)))
+            .background(Capsule().glassFill(.primary(0.07)))
     }
 
     private func row(_ package: HomebrewPackage) -> some View {
@@ -399,7 +399,7 @@ struct PanelHomebrewView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(selected(package) ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035))
+                .glassFill(selected(package) ? .accent(0.14) : .primary(0.035))
         )
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contextMenu {

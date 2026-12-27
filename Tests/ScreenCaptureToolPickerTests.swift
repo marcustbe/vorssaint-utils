@@ -14,16 +14,11 @@ enum ScreenCaptureToolPickerTests {
         for (language, strings) in LocalizationTests.languages {
             let picker = NSHostingController(rootView: ScreenCaptureToolPicker(
                 tools: ScreenCaptureTool.allCases, strings: strings, language: language,
-                selection: .constant(.screenshot)))
+                selection: .constant(.recording)))
             let narrow = picker.sizeThatFits(in: CGSize(width: narrowestRow, height: 200)).width
             suite.expect(narrow > 0 && narrow <= narrowestRow,
-                         "\(language.rawValue): the five capture tools fit the narrowest Settings page "
+                         "\(language.rawValue): the capture tools fit the narrowest Settings page "
                          + "(\(Int(narrow)) of \(Int(narrowestRow)) points)")
-            if language == .enUS {
-                let roomy = picker.sizeThatFits(in: CGSize(width: 2000, height: 200)).width
-                suite.expect(roomy > narrowestRow,
-                             "the capture tools stay segmented where the segments fit")
-            }
         }
     }
 }

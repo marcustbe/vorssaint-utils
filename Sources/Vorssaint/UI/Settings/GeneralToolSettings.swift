@@ -75,6 +75,20 @@ private struct MenuBarIconSymbolRow: View {
         NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil
     }
 
+    /// Symbols that look bigger than the rest at the same point size, drawn
+    /// smaller so every cell looks evenly filled. Size here is the geometric
+    /// mean of a glyph's longest extent (diagonals included) and its bounding
+    /// box, measured from the rendered cells; each scale brings that to the
+    /// gallery's median, 14.4pt.
+    private static let opticalScale: [String: CGFloat] = [
+        "mountain.2.fill": 0.71, "tortoise.fill": 0.75, "hare.fill": 0.75,
+        "cat.fill": 0.78, "gamecontroller.fill": 0.81, "crown.fill": 0.86,
+        "leaf.fill": 0.91,
+    ]
+
+    /// The Vorssaint mark (its ringed planet), measured the same way.
+    private static let markScale: CGFloat = 0.89
+
     private var text: GeneralSettingsStrings { FeatureStrings.generalSettings(l10n.language) }
 
     var body: some View {
@@ -99,6 +113,7 @@ private struct MenuBarIconSymbolRow: View {
                         savedName = symbol
                     } label: {
                         Image(systemName: symbol)
+                            .font(.system(size: 14 * (Self.opticalScale[symbol] ?? 1), weight: .semibold))
                     }
                     .help(symbol)
                 }
@@ -131,7 +146,7 @@ private struct MenuBarIconSymbolRow: View {
                 Image(systemName: "circle.fill")
             }
         }
-        .frame(maxWidth: 21, maxHeight: 16)
+        .frame(maxWidth: 21 * Self.markScale, maxHeight: 16 * Self.markScale)
     }
 
     private func cell<Label: View>(selected: Bool, action: @escaping () -> Void,

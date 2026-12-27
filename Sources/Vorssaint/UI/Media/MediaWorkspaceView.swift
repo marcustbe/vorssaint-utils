@@ -372,11 +372,11 @@ struct MediaWorkspaceView: View {
         .frame(maxWidth: .infinity, minHeight: compact ? 52 : 62, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isDropTargeted ? Color.accentColor.opacity(0.16) : PanelSurface.controlFill(for: colorScheme))
+                .glassFill(isDropTargeted ? .accent(0.16) : .control)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isDropTargeted ? Color.accentColor.opacity(0.7) : PanelSurface.border(for: colorScheme),
+                .glassBorder(isDropTargeted ? .accent(0.7) : .line,
                               lineWidth: isDropTargeted ? 1.2 : 0.8)
         )
     }
@@ -786,7 +786,7 @@ struct MediaWorkspaceView: View {
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.8)
+                    .glassBorder(.line, lineWidth: 0.8)
             )
 
             VStack(alignment: .leading, spacing: 5) {
@@ -1036,11 +1036,11 @@ struct MediaWorkspaceView: View {
             .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.78))
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.16) : PanelSurface.controlFill(for: colorScheme))
+                    .glassFill(selected ? .accent(0.16) : .control)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor.opacity(0.45) : PanelSurface.border(for: colorScheme),
+                    .glassBorder(selected ? .accent(0.45) : .line,
                                   lineWidth: 0.8)
             )
         }
@@ -1092,11 +1092,11 @@ struct MediaWorkspaceView: View {
                 .frame(width: compact ? 62 : 76, height: compact ? 28 : 30, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(PanelSurface.controlFill(for: colorScheme))
+                        .glassFill(.control)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.8)
+                        .glassBorder(.line, lineWidth: 0.8)
                 )
             Text(suffix)
                 .font(.system(size: compact ? 9.5 : 10.5))

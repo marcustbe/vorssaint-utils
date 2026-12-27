@@ -107,9 +107,6 @@ enum SettingsDirectory {
                             }
                             return feature.hubTitle(s, hub: hub, language: language)
                         }
-                    if pageItem.page == .screenshot {
-                        rows = SettingsSidebarSupport.screenshotRows(rows, language: language)
-                    }
                     if pageItem.page == .general {
                         rows.insert(SettingsSidebarItem(
                             id: .setting(.panelConfiguration),
@@ -211,8 +208,6 @@ enum SettingsDirectory {
             title: s.menuBarSection, icon: "menubar.rectangle",
             keywords: [s.showMenuBarIcon, FeatureStrings.generalSettings(language).menuBarIconTitle,
                        FeatureStrings.generalSettings(language).iconMissingTitle, "SF Symbols"]))
-        items.append(SettingsSearchSupport.scrollingScreenshotItem(language: language))
-        items.append(SettingsSearchSupport.qrScanItem(s))
         let alerts = FeatureStrings.monitorAlerts(language)
         items.append(SettingsSearchItem(
             id: .setting(.monitorAlerts), destination: FeatureSettingsDestination(.monitor, sectionAnchor: .monitorAlerts),
@@ -325,7 +320,7 @@ enum SettingsDirectory {
                   when: (hoverDelay && state.on(DefaultsKey.notchHoverExpands))
                       || (!hover && state.on(DefaultsKey.notchCloseOnPointerExit))),
             .init([notch.hoverInFullscreen], notch: .behavior, when: hideFullscreen),
-        ] + [AppFeature.screenshot, .screenRecorder, .screenOCR, .colorPicker].map {
+        ] + [AppFeature.screenRecorder, .colorPicker].map {
             SettingsSearchTerms([notch.captureActivity], feature: $0, notch: .module(.captures))
         }
         return [
@@ -378,7 +373,7 @@ enum SettingsDirectory {
                                               when: state.on(DefaultsKey.keepAwakeMouseJiggleEnabled)),
                                         .init([s.batteryDisableBelow], feature: .keepAwake, when: state.hardware.battery),
                                         .init([brightness.keyStep, brightness.keyStepHalf, brightness.keyStepQuarter,
-                                               brightness.keysToggle, brightness.displayBrightnessShortcuts, brightness.volumeToggle],
+                                               brightness.keysToggle, brightness.focusKeysToggle, brightness.displayBrightnessShortcuts, brightness.volumeToggle],
                                               feature: .brightness, when: state.on(DefaultsKey.brightnessControlEnabled)),
                                         .init([brightness.volumeKeysToggle], feature: .brightness,
                                               when: state.on(DefaultsKey.brightnessControlEnabled) && state.on(DefaultsKey.displayVolumeEnabled)),
@@ -422,6 +417,8 @@ enum SettingsDirectory {
                                                               s.focusFollowsMouseWaitForStop]),
                                         (.smoothScroll, [s.smoothScrollName]),
                                         (.linearScroll, [s.linearScrollName, s.linearScrollLinesLabel]),
+                                        (.sideButtonScroll,
+                                         [FeatureStrings.sideButtonScroll(language).title, "logitech"]),
                                         (.scrollSpeed, [s.scrollSpeedName, s.scrollSpeedMultiplierLabel]),
                                         (.mouseAcceleration, [s.mouseAccelerationName]),
                                         (.mouseNavigation, [s.mouseNavigationEnable, s.mouseNavigationSection]),
@@ -575,6 +572,10 @@ enum SettingsDirectory {
                                       title: FeatureStrings.portManager(language).title,
                                       icon: "network",
                                       keywords: ["port", "ports", "listening", "socket", "PID", "kill port"]),
+                SettingsDirectoryItem(page: .boothMic,
+                                      title: BoothStrings.pageTitle,
+                                      icon: "waveform.and.mic",
+                                      keywords: ["booth", "microphone", "mic", "voice", "xlr", "obs"]),
             ]),
             (categories.utilities, [
                 SettingsDirectoryItem(page: .notch,
@@ -646,6 +647,15 @@ enum SettingsDirectory {
                                                  FeatureStrings.radialMenu(language).kindMedia,
                                                  FeatureStrings.radialMenu(language).kindSubmenu,
                                                  FeatureStrings.radialMenu(language).mouseTriggerRequirement]),
+                SettingsDirectoryItem(page: .altTab,
+                                      title: FeatureStrings.altTab(language).pageTitle,
+                                      icon: "rectangle.stack",
+                                      keywords: ["alt tab", "window switcher", "command tab", "stage manager"]),
+                SettingsDirectoryItem(page: .appRing,
+                                      title: FeatureStrings.appRing(language).pageTitle,
+                                      icon: "circle.dotted.circle",
+                                      keywords: ["app switcher", "favourite apps", "option",
+                                                 FeatureStrings.appRing(language).appsSection]),
             ]),
             (categories.app, [
                 SettingsDirectoryItem(page: .shortcuts, title: s.shortcutsPageTitle, icon: "command"),

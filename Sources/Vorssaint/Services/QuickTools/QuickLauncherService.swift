@@ -13,9 +13,16 @@ enum QuickLauncherItem: String, PanelOrderItem, Identifiable {
     // (a case added later joins a saved order at the end).
     case keepAwake, cleaner, toggles, micMute, screenOCR, colorPicker, clipboard, windowLayout,
          cleaning, homebrew, media, urlCleaner, uninstaller, screenshot, screenRecorder,
-         cameraPreview, scratchpad
+         cameraPreview, scratchpad, screenOff, audioDownload
 
     var id: String { rawValue }
+
+    /// Columns for a grid of `count` tiles: three, but two where that gives
+    /// full rows instead of a lone tile or a half-empty row (4 → 2×2, 2 → 2×1).
+    /// Never fewer than two, so the header and hidden tray keep their room.
+    static func gridColumns(count: Int) -> Int {
+        count <= 2 || count == 4 ? 2 : 3
+    }
 
     /// The hub feature behind the tile; off in the hub removes it from the
     /// grid, the hidden list and edit mode until it returns.
@@ -25,7 +32,8 @@ enum QuickLauncherItem: String, PanelOrderItem, Identifiable {
         case .cleaner: return .cleaner
         case .toggles: return .quickToggles
         case .micMute: return .micMute
-        case .screenOCR: return .screenOCR
+        // Both raw values are kept for saved orders; they now run Capture.
+        case .screenOCR: return .capture
         case .colorPicker: return .colorPicker
         case .clipboard: return .clipboardHistory
         case .windowLayout: return .windowLayout
@@ -34,10 +42,12 @@ enum QuickLauncherItem: String, PanelOrderItem, Identifiable {
         case .media: return .mediaTools
         case .urlCleaner: return .urlCleaner
         case .uninstaller: return .uninstaller
-        case .screenshot: return .screenshot
+        case .screenshot: return .capture
         case .screenRecorder: return .screenRecorder
         case .cameraPreview: return .cameraPreview
         case .scratchpad: return .scratchpad
+        case .screenOff: return .screenOff
+        case .audioDownload: return .audioDownload
         }
     }
 }
@@ -157,13 +167,11 @@ final class QuickLauncherService: ObservableObject {
         prepareForPresentation()
         position(panel)
         installMonitors(for: panel)
-        panel.alphaValue = 0
+        // Straight up, no fade (Marcus asked for it to show instantly).
+        panel.animationBehavior = .none
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.13
-            panel.animator().alphaValue = 1
-        }
     }
 
     /// Both destinations start with usable keyboard navigation. A utility that
@@ -251,9 +259,10 @@ final class QuickLauncherService: ObservableObject {
     }
 
     func moveSelection(_ direction: QuickToolsSupport.GridDirection,
-                       flow: QuickToolsSupport.GridFlow = .rows(columns: QuickLauncherService.columns)) {
+                       flow: QuickToolsSupport.GridFlow? = nil) {
         let count = visibleItems.count
         guard count > 0 else { return }
+        let flow = flow ?? .rows(columns: QuickLauncherItem.gridColumns(count: count))
         selectedIndex = QuickToolsSupport.gridIndex(after: selectedIndex ?? 0,
                                                     count: count,
                                                     flow: flow,
@@ -278,12 +287,12 @@ final class QuickLauncherService: ObservableObject {
         case .screenOCR:
             hide()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                ScreenTextService.shared.capture()
+                CaptureService.shared.capture(.text)
             }
         case .screenshot:
             hide()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                ScreenshotService.shared.capture()
+                CaptureService.shared.capture(.region)
             }
         case .screenRecorder:
             hide()
@@ -318,6 +327,16 @@ final class QuickLauncherService: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 CleaningModeManager.shared.activate()
             }
+        case .screenOff:
+            hide()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                ScreenOffManager.shared.start()
+            }
+        case .audioDownload:
+            hide()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                AudioDownloadService.shared.downloadCopiedLink()
+            }
         case .windowLayout, .homebrew, .media, .urlCleaner, .uninstaller, .cleaner, .toggles:
             activeUtility = item
         }
@@ -347,6 +366,7 @@ final class QuickLauncherService: ObservableObject {
                                          styleMask: [.borderless, .nonactivatingPanel],
                                          backing: .buffered,
                                          defer: false)
+        panel.settingsFeature = .quickLauncher
         panel.title = "Vorssaint"
         panel.isReleasedWhenClosed = false
         // Item drag-to-reorder needs the mouse drag for itself; a background-
@@ -383,7 +403,7 @@ final class QuickLauncherService: ObservableObject {
     // MARK: - Monitors
 
     func handlePanelKey(_ event: NSEvent,
-                        flow: QuickToolsSupport.GridFlow = .rows(columns: QuickLauncherService.columns)) -> NSEvent? {
+                        flow: QuickToolsSupport.GridFlow? = nil) -> NSEvent? {
         if event.keyCode == UInt16(kVK_Escape) {
             // While an input method is composing in a utility's field, Esc
             // belongs to it and drops the candidate; the launcher takes the

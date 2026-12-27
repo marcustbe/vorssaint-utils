@@ -186,6 +186,8 @@ enum DefaultsKey {
     static let audioPriorityInputEnabled = "audioPriorityInputEnabled"
     static let audioPriorityOutputUIDs = "audioPriorityOutputUIDs"    // [String] ordered device UIDs
     static let audioPriorityInputUIDs = "audioPriorityInputUIDs"     // [String] ordered device UIDs
+    static let audioPriorityRemovedOutputUIDs = "audioPriorityRemovedOutputUIDs" // [String] kept out of the list
+    static let audioPriorityRemovedInputUIDs = "audioPriorityRemovedInputUIDs"   // [String] kept out of the list
     static let audioPriorityDeviceNames = "audioPriorityDeviceNames" // [uid: name] last-known names
     static let preferredInputDevice = "preferredInputDevice" // audio input device UID
     static let finderCutPasteEnabled = "finderCutPasteEnabled"
@@ -199,6 +201,7 @@ enum DefaultsKey {
     static let diskImageInstallerTrashesDownload = "diskImageInstallerTrashesDownload"
     static let diskImageInstallerRevealsApp = "diskImageInstallerRevealsApp"
     static let finderPasteImageAsFile = "finderPasteImageAsFile"
+    static let finderCopyPathAsText = "finderCopyPathAsText"
     static let diskImageInstallerUseUserApplications = "diskImageInstallerUseUserApplications"
     static let autoQuitEnabled = "autoQuitEnabled"
     static let autoQuitExceptions = "autoQuitExceptions"  // [bundle id] kept running
@@ -237,6 +240,7 @@ enum DefaultsKey {
     static let extraBrightnessLevel = "extraBrightnessLevel"   // Int percent 0-100
     static let brightnessControlEnabled = "brightnessControlEnabled" // sliders for every display
     static let brightnessKeysEnabled = "brightnessKeysEnabled" // brightness keys act on the display under the pointer
+    static let brightnessKeysFollowFocus = "brightnessKeysFollowFocus" // brightness keys act on the display with the focused window
     static let brightnessOSDEnabled = "brightnessOSDEnabled" // brightness adjustment overlay
     static let ddcVolumeStep = "ddcVolumeStep" // Double percent of the monitor's range per key press
     static let ddcVolumeMinimum = "ddcVolumeMinimum" // Int percent the volume keys stop at
@@ -294,6 +298,8 @@ enum DefaultsKey {
     // while asleep still gets it back on the next launch.
     static let bluetoothSleepRestorePending = "bluetoothSleepRestorePending"
     static let musicBlockEnabled = "musicBlockEnabled"
+    /// Booth Mic processing; BoothService owns the rest of its `booth.*` keys.
+    static let boothMicOn = "booth.isOn"
     static let musicBlockReplacementPath = "musicBlockReplacementPath"  // app bundle path ("" = none)
     static let musicBlockPlayReplacement = "musicBlockPlayReplacement" // play after Play/Pause opens the replacement
     static let cleanerScheduleFrequency = "cleanerScheduleFrequency"    // off | daily | weekly
@@ -347,6 +353,8 @@ enum DefaultsKey {
     static let keyboardDebounceWindowMs = "keyboardDebounceWindowMs"
     static let keyboardDebounceKeyWindows = "keyboardDebounceKeyWindows" // comma-separated keyCode:ms
     static let panelUtilityCleaning = "panelUtilityCleaning"
+    static let panelUtilityScreenOff = "panelUtilityScreenOff"
+    static let panelUtilityAudioDownload = "panelUtilityAudioDownload"
     static let cleaningModeKeepScreenVisible = "cleaningModeKeepScreenVisible"
     static let panelUtilityURLCleaner = "panelUtilityURLCleaner"
     static let panelUtilityUninstaller = "panelUtilityUninstaller"
@@ -639,8 +647,6 @@ enum DefaultsKey {
     static let colorPickerBareHex = "colorPickerBareHex"     // copy HEX without the leading #
     static let screenOCRShortcutEnabled = "screenOCRShortcutEnabled"
     static let screenOCRShortcut = "screenOCRShortcut"
-    static let screenQRShortcutEnabled = "screenQRShortcutEnabled"
-    static let screenQRShortcut = "screenQRShortcut"
     static let screenOCRRemoveLineBreaks = "screenOCRRemoveLineBreaks"
     static let screenOCRShowCopyConfirmation = "screenOCRShowCopyConfirmation"
     static let screenOCRDetectQRCodes = "screenOCRDetectQRCodes" // QR content wins over OCR text
@@ -655,6 +661,30 @@ enum DefaultsKey {
     static let quitAppsKeptApps = "quitAppsKeptApps"
     static let cameraPreviewShortcutEnabled = "cameraPreviewShortcutEnabled"
     static let cameraPreviewShortcut = "cameraPreviewShortcut"
+    static let trackpadToggleShortcutEnabled = "trackpadToggleShortcutEnabled"
+    static let trackpadToggleShortcut = "trackpadToggleShortcut"
+    static let trackpadFlipEnabled = "trackpadFlipEnabled"      // external Magic Trackpad turned 180° (MagicFlip)
+    static let panelControlTrackpadFlip = "panelControlTrackpadFlip"
+    static let sideButtonScrollEnabled = "sideButtonScrollEnabled" // ⌘ + Logitech side buttons scroll
+    static let audioDownloadShortcutEnabled = "audioDownloadShortcutEnabled"
+    static let audioDownloadShortcut = "audioDownloadShortcut"
+    static let audioDownloadFolder = "audioDownloadFolder"     // path, "" = ~/Movies/Transcribe
+    static let audioDownloadMode = "audioDownloadMode"         // AudioDownloadSupport.Mode
+    static let audioDownloadAudioQuality = "audioDownloadAudioQuality"
+    static let audioDownloadVideoQuality = "audioDownloadVideoQuality"
+    // Capture (Marcus's standalone Capture app, carried over)
+    static let captureShortcutsEnabled = "captureShortcutsEnabled"
+    static let captureRegionShortcut = "captureRegionShortcut"
+    static let captureWindowShortcut = "captureWindowShortcut"
+    static let captureFullScreenShortcut = "captureFullScreenShortcut"
+    static let captureTextShortcut = "captureTextShortcut"
+    static let captureExplainShortcut = "captureExplainShortcut"
+    static let captureScreenshotsShortcut = "captureScreenshotsShortcut"
+    static let captureExplainLanguage = "captureExplainLanguage"   // ExplainLanguage raw value
+    static let captureExplainPenKey = "captureExplainPenKey"   // ExplainPenKey raw value
+    static let captureExplainMutesSound = "captureExplainMutesSound"
+    static let captureSaveFolder = "captureSaveFolder"          // path, "" = ~/Pictures/Skærmbilleder
+    static let captureShutterSound = "captureShutterSound"
     static let wallpaperApplyAllDisplays = "wallpaperApplyAllDisplays"
     static let wallpaperFilter = "wallpaperFilter"
     static let wallpaperOwnBookmarks = "wallpaperOwnBookmarks"
@@ -662,6 +692,32 @@ enum DefaultsKey {
     static let wallpaperExcludedOwnPaths = "wallpaperExcludedOwnPaths"
     static let scratchpadShortcutEnabled = "scratchpadShortcutEnabled"
     static let scratchpadShortcut = "scratchpadShortcut"
+    static let emojiPickerShortcutEnabled = "emojiPickerShortcutEnabled"
+    static let emojiPickerShortcut = "emojiPickerShortcut"
+    static let emojiPickerSkinTone = "emojiPickerSkinTone" // CommandBarEmoji.SkinTone.rawValue
+    static let emojiPickerRecents = "emojiPickerRecents"   // [String], newest first
+    static let symbolPickerRecents = "symbolPickerRecents" // [String] SF Symbol names, newest first
+    static let emojiPickerMode = "emojiPickerMode"         // EmojiPickerService.Mode.rawValue, last one used
+    static let symbolPickerFill = "symbolPickerFill"       // SymbolPickerSupport.Fill.rawValue
+    static let teleprompterShortcutEnabled = "teleprompterShortcutEnabled"
+    static let teleprompterShortcut = "teleprompterShortcut"
+    static let teleprompterSpeed = "teleprompterSpeed"               // TeleprompterSupport.speedRange
+    static let teleprompterTextSize = "teleprompterTextSize"         // prompt text points (TeleprompterSupport.textSizeRange)
+    static let teleprompterEditTextSize = "teleprompterEditTextSize" // editing text points (TeleprompterSupport.editTextSizeRange)
+    static let teleprompterMirror = "teleprompterMirror"             // flips the prompt for a beam-splitter glass
+    static let teleprompterCountdown = "teleprompterCountdown"       // 3-2-1 before scrolling starts
+    static let teleprompterReadingLine = "teleprompterReadingLine"
+    static let teleprompterSkipBlankLines = "teleprompterSkipBlankLines" // empty lines left out of the prompt
+    static let teleprompterHideFromCapture = "teleprompterHideFromCapture" // NSWindow.sharingType = .none
+    static let teleprompterShowsWindowButtons = "teleprompterShowsWindowButtons"
+    static let teleprompterBackgroundOpacity = "teleprompterBackgroundOpacity"
+    static let terminalShortcutEnabled = "terminalShortcutEnabled"
+    static let terminalShortcut = "terminalShortcut"
+    static let terminalStyle = "terminalStyle"                       // TerminalSupport.Style: popup | app
+    static let terminalFontSize = "terminalFontSize"                 // points (TerminalSupport.fontSizeRange)
+    static let terminalBackgroundOpacity = "terminalBackgroundOpacity"
+    static let terminalHidesOnDeactivate = "terminalHidesOnDeactivate" // hide on a click outside the window
+    static let terminalShowsWindowButtons = "terminalShowsWindowButtons"
     static let commandBarShortcutEnabled = "commandBarShortcutEnabled"
     static let commandBarShortcut = "commandBarShortcut"
     /// Compact mode: an empty field shows nothing but itself. Off by default
@@ -679,10 +735,6 @@ enum DefaultsKey {
     static let commandBarRowShortcuts = "commandBarRowShortcuts" // {row key: shortcut}
     static let commandBarPositionOffset = "commandBarPositionOffset" // "dx,dy" from the default spot
     static let commandBarEmojiSkinTone = "commandBarEmojiSkinTone" // "" is the yellow default
-    static let commandBarEmojiTileSize = "commandBarEmojiTileSize" // small | medium | large tiles in the grid
-    static let commandBarEmojiShortcutEnabled = "commandBarEmojiShortcutEnabled" // the emoji grid's own global key
-    static let commandBarEmojiShortcut = "commandBarEmojiShortcut" // the combination the grid answers
-    static let commandBarEmojiApprovedShortcut = "commandBarEmojiApprovedShortcut"
     // The folders a file search looks in, one per line, written with a tilde
     // so an exported list still points somewhere on another Mac. Empty means
     // the bar looks for no files at all, which is the setting out of the box.
@@ -691,9 +743,12 @@ enum DefaultsKey {
     static let panelUtilityCommandBar = "panelUtilityCommandBar"
     static let scratchpadRetention = "scratchpadRetention"   // never | day | week | month
     static let scratchpadCloseOnClickOutside = "scratchpadCloseOnClickOutside"
+    static let scratchpadShowsWindowButtons = "scratchpadShowsWindowButtons" // the floating pad's traffic lights
+    static let scratchpadSwipe = "scratchpadSwipe" // ScratchpadSwipe: off | twoFingers | threeFingers
     static let scratchpadBackgroundOpacity = "scratchpadBackgroundOpacity" // opaque fill over the pad material (ScratchpadSupport.backgroundOpacityRange)
     static let scratchpadDocument = "scratchpadDocument"     // Data: ScratchpadDocument JSON, including named tabs
     static let scratchpadTextSize = "scratchpadTextSize"     // pad-wide point size (ScratchpadSupport.textSizeRange)
+    static let scratchpadPadPositions = "scratchpadPadPositions" // Data: [pad id: ScratchpadPosition] JSON, where each pad was left (not backed up)
     static let micMuteActive = "micMuteActive"               // mic muted by the app (survives relaunch)
     static let micMuteReleasePending = "micMuteReleasePending" // Mute request UUID or true for release. Older stores used false or micMuteActive.
     static let micMuteReleasedUIDs = "micMuteReleasedUIDs"   // legacy list of verified releases awaiting cleanup
@@ -725,15 +780,10 @@ enum DefaultsKey {
     static let screenshotShowCaptureMenuOnShortcut = "screenshotShowCaptureMenuOnShortcut"
     static let recorderShowCaptureMenuOnShortcut = "recorderShowCaptureMenuOnShortcut"
     static let screenOCRShowCaptureMenuOnShortcut = "screenOCRShowCaptureMenuOnShortcut"
-    static let screenQRShowCaptureMenuOnShortcut = "screenQRShowCaptureMenuOnShortcut"
     static let colorPickerShowCaptureMenuOnShortcut = "colorPickerShowCaptureMenuOnShortcut"
     // Screenshot capture and editor.
     static let screenshotShortcutEnabled = "screenshotShortcutEnabled"
     static let screenshotShortcut = "screenshotShortcut"
-    static let screenshotScrollingAutoScroll = "screenshotScrollingAutoScroll"
-    static let screenshotScrollingShortcutEnabled = "screenshotScrollingShortcutEnabled"
-    static let screenshotScrollingShortcut = "screenshotScrollingShortcut"
-    static let screenshotScrollingShowCaptureMenuOnShortcut = "screenshotScrollingShowCaptureMenuOnShortcut"
     static let unifiedScreenCaptureShortcutMigrated = "unifiedScreenCaptureShortcutMigrated"
     static let restoredScreenCaptureShortcutsMigrated = "restoredScreenCaptureShortcutsMigrated"
     static let orphanedCaptureShortcutMigrated = "orphanedCaptureShortcutMigrated"
@@ -1043,6 +1093,14 @@ enum DefaultsKey {
     // Legacy inverse preference; the explicit visibility switch supersedes it.
     static let notchHideInCaptures = "notchHideInCaptures"
     static let panelControlNotch = "panelControlNotch"
+
+    // App Ring: hold a key alone for a ring of favourite apps.
+    static let altTabEnabled = "altTabEnabled"
+    static let appRingEnabled = "appRingEnabled"
+    static let appRingTrigger = "appRingTrigger"       // AppRingTrigger.rawValue
+    static let appRingDelay = "appRingDelay"           // AppRingDelay.rawValue
+    static let appRingAppearance = "appRingAppearance" // AppRingAppearance.rawValue
+    static let appRingApps = "appRingApps"             // comma-separated bundle ids
 
     // Radial menu: a wheel of actions on a shortcut.
     static let radialMenuEnabled = "radialMenuEnabled"
@@ -1417,6 +1475,8 @@ enum Defaults {
         DefaultsKey.audioPriorityInputEnabled: true,
         DefaultsKey.audioPriorityOutputUIDs: [String](),
         DefaultsKey.audioPriorityInputUIDs: [String](),
+        DefaultsKey.audioPriorityRemovedOutputUIDs: [String](),
+        DefaultsKey.audioPriorityRemovedInputUIDs: [String](),
         DefaultsKey.audioPriorityDeviceNames: [String: String](),
         // Finder never benefits from being "quit" (it just relaunches), so
         // it's excepted out of the box.
@@ -1463,6 +1523,7 @@ enum Defaults {
         DefaultsKey.brightnessControlEnabled: false,
         DefaultsKey.brightnessDisplayNames: [String: String](),
         DefaultsKey.brightnessKeysEnabled: false,
+        DefaultsKey.brightnessKeysFollowFocus: false,
         DefaultsKey.brightnessOSDEnabled: false,
         DefaultsKey.displayVolumeEnabled: false,
         DefaultsKey.displayVolumeKeysEnabled: false,
@@ -1666,6 +1727,13 @@ enum Defaults {
         DefaultsKey.notchCommandBarStyle: NotchCommandBarStyle.droplet.rawValue,
         DefaultsKey.notchHideInCaptures: false,
         DefaultsKey.panelControlNotch: true,
+        DefaultsKey.altTabEnabled: false,
+        DefaultsKey.appRingEnabled: false,
+        DefaultsKey.appRingTrigger: "option",
+        DefaultsKey.appRingDelay: "short",
+        DefaultsKey.appRingAppearance: "automatic",
+        // Mirrors AppRingSupport.defaultApps (tests compile this file without it).
+        DefaultsKey.appRingApps: "com.apple.finder,com.apple.Safari,com.apple.mail,com.apple.MobileSMS,com.apple.iCal,com.apple.Notes,com.apple.Music,com.apple.systempreferences",
         DefaultsKey.radialMenuEnabled: false,
         DefaultsKey.radialMenuShortcut: GlobalShortcut.radialMenuDefault.storageValue,
         DefaultsKey.radialMenuAtPointer: true,
@@ -1677,6 +1745,8 @@ enum Defaults {
         DefaultsKey.keyboardDebounceWindowMs: defaultKeyboardDebounceWindowMs,
         DefaultsKey.keyboardDebounceKeyWindows: "",
         DefaultsKey.panelUtilityCleaning: true,
+        DefaultsKey.panelUtilityScreenOff: true,
+        DefaultsKey.panelUtilityAudioDownload: true,
         DefaultsKey.cleaningModeKeepScreenVisible: false,
         DefaultsKey.panelUtilityURLCleaner: true,
         DefaultsKey.panelUtilityUninstaller: true,
@@ -1826,9 +1896,9 @@ enum Defaults {
         DefaultsKey.networkSpeedUnit: NetworkSpeedUnit.bytes.rawValue,
         DefaultsKey.monitorDiskUsage: true,
         DefaultsKey.monitorDiskActivity: true,
-        DefaultsKey.monitorDiskSMART: true,
+        DefaultsKey.monitorDiskSMART: false,
         DefaultsKey.monitorDiskProtection: true,
-        DefaultsKey.monitorDiskTools: true,
+        DefaultsKey.monitorDiskTools: false,
         DefaultsKey.monitorPwrTemperature: true,
         DefaultsKey.monitorPwrSystem: true,
         DefaultsKey.monitorPwrAdapter: true,
@@ -1910,6 +1980,7 @@ enum Defaults {
         DefaultsKey.clipboardAutoClearOnScreenLock: false,
         DefaultsKey.finderCutPasteShowHUD: true,
         DefaultsKey.finderPasteImageAsFile: false,
+        DefaultsKey.finderCopyPathAsText: false,
         DefaultsKey.windowPreviewExcludedApps: [String](),
         DefaultsKey.switcherPreviewExcludedApps: [String](),
         DefaultsKey.diskEjectExcludedVolumes: [String](),
@@ -1929,9 +2000,6 @@ enum Defaults {
         DefaultsKey.colorPickerFormat: "hex",
         DefaultsKey.colorPickerBareHex: false,
         DefaultsKey.screenOCRShortcutEnabled: false,
-        DefaultsKey.screenOCRShortcut: GlobalShortcut.screenOCRDefault.storageValue,
-        DefaultsKey.screenQRShortcutEnabled: false,
-        DefaultsKey.screenQRShortcut: GlobalShortcut.screenQRDefault.storageValue,
         DefaultsKey.screenOCRRemoveLineBreaks: false,
         DefaultsKey.screenOCRShowCopyConfirmation: true,
         DefaultsKey.screenOCRDetectQRCodes: true,
@@ -1945,10 +2013,54 @@ enum Defaults {
         DefaultsKey.quitAppsKeptApps: mandatoryAutoQuitExceptionBundleIDs,
         DefaultsKey.cameraPreviewShortcutEnabled: false,
         DefaultsKey.cameraPreviewShortcut: GlobalShortcut.cameraPreviewDefault.storageValue,
+        DefaultsKey.trackpadToggleShortcutEnabled: true,
+        DefaultsKey.trackpadToggleShortcut: GlobalShortcut.trackpadToggleDefault.storageValue,
+        DefaultsKey.trackpadFlipEnabled: true,
+        DefaultsKey.panelControlTrackpadFlip: true,
+        DefaultsKey.sideButtonScrollEnabled: true,
+        DefaultsKey.audioDownloadShortcutEnabled: true,
+        DefaultsKey.audioDownloadShortcut: GlobalShortcut.audioDownloadDefault.storageValue,
+        DefaultsKey.audioDownloadFolder: "",
+        DefaultsKey.audioDownloadMode: AudioDownloadSupport.Mode.audio.rawValue,
+        DefaultsKey.audioDownloadAudioQuality: AudioDownloadSupport.AudioQuality.best.rawValue,
+        DefaultsKey.audioDownloadVideoQuality: AudioDownloadSupport.VideoQuality.p1080.rawValue,
+        DefaultsKey.captureShortcutsEnabled: true,
+        DefaultsKey.captureRegionShortcut: GlobalShortcut.captureRegionDefault.storageValue,
+        DefaultsKey.captureWindowShortcut: GlobalShortcut.captureWindowDefault.storageValue,
+        DefaultsKey.captureFullScreenShortcut: GlobalShortcut.captureFullScreenDefault.storageValue,
+        DefaultsKey.captureTextShortcut: GlobalShortcut.captureTextDefault.storageValue,
+        DefaultsKey.captureExplainShortcut: GlobalShortcut.captureExplainDefault.storageValue,
+        DefaultsKey.captureScreenshotsShortcut: GlobalShortcut.captureScreenshotsDefault.storageValue,
+        DefaultsKey.captureExplainLanguage: ExplainLanguage.english.rawValue,
+        DefaultsKey.captureExplainPenKey: ExplainPenKey.option.rawValue,
+        DefaultsKey.captureExplainMutesSound: true,
+        DefaultsKey.captureSaveFolder: "",
+        DefaultsKey.captureShutterSound: true,
         DefaultsKey.wallpaperApplyAllDisplays: true,
         DefaultsKey.wallpaperFilter: "all",
         DefaultsKey.scratchpadShortcutEnabled: false,
         DefaultsKey.scratchpadShortcut: GlobalShortcut.scratchpadDefault.storageValue,
+        DefaultsKey.emojiPickerShortcutEnabled: true,
+        DefaultsKey.emojiPickerShortcut: GlobalShortcut.emojiPickerDefault.storageValue,
+        DefaultsKey.teleprompterShortcutEnabled: true,
+        DefaultsKey.teleprompterShortcut: GlobalShortcut.teleprompterDefault.storageValue,
+        DefaultsKey.teleprompterSpeed: TeleprompterSupport.defaultSpeed,
+        DefaultsKey.teleprompterTextSize: TeleprompterSupport.defaultTextSize,
+        DefaultsKey.teleprompterEditTextSize: TeleprompterSupport.defaultEditTextSize,
+        DefaultsKey.teleprompterMirror: false,
+        DefaultsKey.teleprompterCountdown: true,
+        DefaultsKey.teleprompterReadingLine: true,
+        DefaultsKey.teleprompterSkipBlankLines: true,
+        DefaultsKey.teleprompterHideFromCapture: true,
+        DefaultsKey.teleprompterShowsWindowButtons: true,
+        DefaultsKey.teleprompterBackgroundOpacity: TeleprompterSupport.defaultBackgroundOpacity,
+        DefaultsKey.terminalShortcutEnabled: true,
+        DefaultsKey.terminalShortcut: GlobalShortcut.terminalDefault.storageValue,
+        DefaultsKey.terminalStyle: TerminalSupport.Style.popup.rawValue,
+        DefaultsKey.terminalFontSize: TerminalSupport.defaultFontSize,
+        DefaultsKey.terminalBackgroundOpacity: TerminalSupport.defaultBackgroundOpacity,
+        DefaultsKey.terminalHidesOnDeactivate: true,
+        DefaultsKey.terminalShowsWindowButtons: true,
         DefaultsKey.commandBarShortcutEnabled: false,
         DefaultsKey.commandBarCompactMode: false,
         DefaultsKey.commandBarASCIILayoutEnabled: false,
@@ -1961,13 +2073,11 @@ enum Defaults {
         DefaultsKey.commandBarShortcut: GlobalShortcut.commandBarDefault.storageValue,
         DefaultsKey.commandBarPositionOffset: "",
         DefaultsKey.commandBarEmojiSkinTone: "",
-        DefaultsKey.commandBarEmojiTileSize: CommandBarEmojiTileSize.medium.rawValue,
-        DefaultsKey.commandBarEmojiShortcutEnabled: false,
-        DefaultsKey.commandBarEmojiShortcut: GlobalShortcut.commandBarEmojiDefault.storageValue,
-        DefaultsKey.commandBarEmojiApprovedShortcut: "",
         DefaultsKey.panelUtilityCommandBar: true,
         DefaultsKey.scratchpadRetention: ScratchpadRetention.never.rawValue,
         DefaultsKey.scratchpadCloseOnClickOutside: true,
+        DefaultsKey.scratchpadShowsWindowButtons: true,
+        DefaultsKey.scratchpadSwipe: "twoFingers",
         DefaultsKey.scratchpadBackgroundOpacity: 0.0,
         DefaultsKey.scratchpadTextSize: ScratchpadSupport.defaultTextSize,
         DefaultsKey.micMuteActive: false,
@@ -2001,24 +2111,15 @@ enum Defaults {
         DefaultsKey.screenshotShowCaptureMenuOnShortcut: true,
         DefaultsKey.recorderShowCaptureMenuOnShortcut: true,
         DefaultsKey.screenOCRShowCaptureMenuOnShortcut: false,
-        DefaultsKey.screenQRShowCaptureMenuOnShortcut: false,
         DefaultsKey.colorPickerShowCaptureMenuOnShortcut: true,
-        DefaultsKey.screenshotScrollingAutoScroll: false,
-        DefaultsKey.screenshotScrollingShortcutEnabled: false,
-        DefaultsKey.screenshotScrollingShortcut: GlobalShortcut.screenshotScrollingDefault.storageValue,
-        DefaultsKey.screenshotScrollingShowCaptureMenuOnShortcut: true,
         DefaultsKey.screenshotShortcutEnabled: false,
-        DefaultsKey.screenshotShortcut: GlobalShortcut.screenshotDefault.storageValue,
         DefaultsKey.unifiedScreenCaptureShortcutMigrated: false,
         DefaultsKey.restoredScreenCaptureShortcutsMigrated: false,
         DefaultsKey.screenshotFullScreenShortcutEnabled: false,
-        DefaultsKey.screenshotFullScreenShortcut: GlobalShortcut.screenshotFullScreenDefault.storageValue,
         DefaultsKey.screenshotLastCaptureShortcutEnabled: false,
-        DefaultsKey.screenshotLastCaptureShortcut: GlobalShortcut.screenshotLastCaptureDefault.storageValue,
         DefaultsKey.recentCapturesShortcutEnabled: false,
         DefaultsKey.recentCapturesShortcut: GlobalShortcut.recentCapturesDefault.storageValue,
         DefaultsKey.screenshotClipboardShortcutEnabled: false,
-        DefaultsKey.screenshotClipboardShortcut: GlobalShortcut.screenshotClipboardDefault.storageValue,
         DefaultsKey.screenshotFreeze: true,
         DefaultsKey.screenshotHideVorssaintWindows: true,
         DefaultsKey.screenshotSaveFolder: "",
@@ -2062,7 +2163,6 @@ enum Defaults {
         DefaultsKey.screenshotPreviewPosition: ScreenshotSupport.QuickPreviewPosition.automatic.rawValue,
         DefaultsKey.screenshotPreviewTakesFocus: true,
         DefaultsKey.screenshotUploadShortcutEnabled: false,
-        DefaultsKey.screenshotUploadShortcut: GlobalShortcut.screenshotUploadDefault.storageValue,
         DefaultsKey.screenshotUploadDuration: ScreenshotShareDuration.oneHour.rawValue,
         DefaultsKey.screenshotPreviewEnabled: true,
         DefaultsKey.screenshotPreviewDuration: ScreenshotSupport.defaultConfirmationPreviewDuration,
@@ -2139,6 +2239,11 @@ enum Defaults {
         migrateNotchWatchAvailability(in: defaults)
         defaults.register(defaults: registeredDefaults)
         defaults.register(defaults: AppFeature.availabilityDefaults)
+        // AppKit's caret blinks slowly; a quicker blink in the app's text
+        // (Marcus found the pad's caret slow). Registered, so a value set
+        // with `defaults write` still wins.
+        defaults.register(defaults: ["NSTextInsertionPointBlinkPeriodOn": 450,
+                                     "NSTextInsertionPointBlinkPeriodOff": 400])
         activateBetaChannelIfRunningBeta(in: defaults)
         installCompanionForBetaCommandBar(in: defaults)
         migrateLegacyMenuBarTemperatureMetric(in: defaults)
@@ -2146,10 +2251,6 @@ enum Defaults {
         migrateLegacyKeyboardDebounceWindow(in: defaults)
         migrateUtilityOrderForScreenshot(in: defaults)
         migrateUtilityOrderForAppUpdates(in: defaults)
-        migrateScreenshotOpenEditorDirectly(in: defaults)
-        migrateUnifiedScreenCaptureShortcut(in: defaults)
-        migrateRestoredScreenCaptureShortcuts(in: defaults)
-        migrateOrphanedCaptureShortcut(in: defaults)
         migrateSilentHeadphonesDisconnectVolume(in: defaults)
         migrateAppVolumesToPositions(in: defaults)
         migrateSwitcherWindowlessFinder(in: defaults)
@@ -2441,119 +2542,6 @@ enum Defaults {
         defaults.set(true, forKey: DefaultsKey.switcherShowWindowlessFinder)
         let mode = SwitcherWindowlessApps.migrated(showsWindowlessFinder: showsWindowlessFinder)
         defaults.set(mode.rawValue, forKey: DefaultsKey.switcherWindowlessApps)
-    }
-
-    /// The "open the editor right after capturing" toggle became the Edit
-    /// choice of the after-capture action picker. A setup that jumped
-    /// straight into the editor keeps doing exactly that, unless a newer
-    /// picker choice already exists.
-    static func migrateScreenshotOpenEditorDirectly(in defaults: UserDefaults) {
-        guard defaults.bool(forKey: DefaultsKey.screenshotOpenEditorDirectly) else { return }
-        defaults.set(false, forKey: DefaultsKey.screenshotOpenEditorDirectly)
-        let action = defaults.string(forKey: DefaultsKey.screenshotDefaultAction) ?? ""
-        guard action.isEmpty else { return }
-        defaults.set(ScreenshotDefaultAction.edit.rawValue,
-                     forKey: DefaultsKey.screenshotDefaultAction)
-    }
-
-    /// The four screen tools now share the screenshot shortcut. Preserve the
-    /// first dedicated shortcut an existing setup had enabled, while fresh
-    /// installs keep the combined shortcut off by default.
-    static func migrateUnifiedScreenCaptureShortcut(in defaults: UserDefaults) {
-        guard !defaults.bool(forKey: DefaultsKey.unifiedScreenCaptureShortcutMigrated) else {
-            return
-        }
-        defer {
-            defaults.set(true, forKey: DefaultsKey.unifiedScreenCaptureShortcutMigrated)
-        }
-        guard !defaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled) else { return }
-
-        let legacyChoices: [(enabled: String, shortcut: String, fallback: GlobalShortcut)] = [
-            (DefaultsKey.recorderShortcutEnabled,
-             DefaultsKey.recorderShortcut,
-             .screenRecorderDefault),
-            (DefaultsKey.screenOCRShortcutEnabled,
-             DefaultsKey.screenOCRShortcut,
-             .screenOCRDefault),
-            (DefaultsKey.colorPickerShortcutEnabled,
-             DefaultsKey.colorPickerShortcut,
-             .colorPickerDefault),
-        ]
-        guard let choice = legacyChoices.first(where: {
-            defaults.bool(forKey: $0.enabled)
-        }) else { return }
-        let shortcut = defaults.string(forKey: choice.shortcut) ?? choice.fallback.storageValue
-        defaults.set(true, forKey: DefaultsKey.screenshotShortcutEnabled)
-        defaults.set(shortcut, forKey: DefaultsKey.screenshotShortcut)
-    }
-
-    /// The unified-capture migration copied an enabled dedicated shortcut to
-    /// the general capture role. Now that dedicated shortcuts are back, keep
-    /// the original role instead of registering the same combination twice.
-    static func migrateRestoredScreenCaptureShortcuts(in defaults: UserDefaults) {
-        guard !defaults.bool(forKey: DefaultsKey.restoredScreenCaptureShortcutsMigrated) else {
-            return
-        }
-        defer {
-            defaults.set(true, forKey: DefaultsKey.restoredScreenCaptureShortcutsMigrated)
-        }
-        guard defaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled),
-              let generalShortcut = defaults.string(forKey: DefaultsKey.screenshotShortcut)
-        else { return }
-
-        let dedicatedKeys = [
-            (DefaultsKey.recorderShortcutEnabled, DefaultsKey.recorderShortcut),
-            (DefaultsKey.screenOCRShortcutEnabled, DefaultsKey.screenOCRShortcut),
-            (DefaultsKey.colorPickerShortcutEnabled, DefaultsKey.colorPickerShortcut),
-        ]
-        guard dedicatedKeys.contains(where: { enabledKey, shortcutKey in
-            defaults.bool(forKey: enabledKey)
-                && defaults.string(forKey: shortcutKey) == generalShortcut
-        }) else { return }
-        defaults.set(false, forKey: DefaultsKey.screenshotShortcutEnabled)
-    }
-
-    /// The general capture shortcut now belongs to the screenshot tool, so on
-    /// an install without that tool a saved combination would register
-    /// nothing. Move it once onto the first available tool that has no
-    /// shortcut of its own, so the combination keeps opening the chooser.
-    /// A tool whose shortcut is switched off but was customized still counts
-    /// as having its own, so its saved combination is never overwritten.
-    /// Availability is read from the passed defaults — the same key
-    /// `isAvailable` reads from the standard ones — to stay testable.
-    static func migrateOrphanedCaptureShortcut(in defaults: UserDefaults) {
-        guard !defaults.bool(forKey: DefaultsKey.orphanedCaptureShortcutMigrated) else {
-            return
-        }
-        defer {
-            defaults.set(true, forKey: DefaultsKey.orphanedCaptureShortcutMigrated)
-        }
-        guard defaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled),
-              !defaults.bool(forKey: AppFeature.screenshot.availabilityKey)
-        else { return }
-        let shortcut = defaults.string(forKey: DefaultsKey.screenshotShortcut)
-            ?? GlobalShortcut.screenshotDefault.storageValue
-
-        let candidates: [(feature: AppFeature, enabled: String,
-                          shortcut: String, unset: String)] = [
-            (.screenRecorder, DefaultsKey.recorderShortcutEnabled,
-             DefaultsKey.recorderShortcut,
-             GlobalShortcut.screenRecorderDefault.storageValue),
-            (.screenOCR, DefaultsKey.screenOCRShortcutEnabled,
-             DefaultsKey.screenOCRShortcut,
-             GlobalShortcut.screenOCRDefault.storageValue),
-            (.colorPicker, DefaultsKey.colorPickerShortcutEnabled,
-             DefaultsKey.colorPickerShortcut,
-             GlobalShortcut.colorPickerDefault.storageValue),
-        ]
-        guard let target = candidates.first(where: {
-            defaults.bool(forKey: $0.feature.availabilityKey)
-                && !defaults.bool(forKey: $0.enabled)
-                && (defaults.string(forKey: $0.shortcut) ?? $0.unset) == $0.unset
-        }) else { return }
-        defaults.set(true, forKey: target.enabled)
-        defaults.set(shortcut, forKey: target.shortcut)
-        defaults.set(false, forKey: DefaultsKey.screenshotShortcutEnabled)
     }
 
     static func migrateLegacySwitcherWindowShortcut(in defaults: UserDefaults) {

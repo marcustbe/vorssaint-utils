@@ -271,7 +271,7 @@ enum UpdateFeatureTests {
         suite.expect(GlobalShortcut.matchesSystemShortcut(optionShiftS,
                                                     symbolicHotKeys: systemAreaShot),
                "a combination macOS already answers is reported as taken")
-        suite.expect(!GlobalShortcut.matchesSystemShortcut(.screenshotDefault,
+        suite.expect(!GlobalShortcut.matchesSystemShortcut(.colorPickerDefault,
                                                      symbolicHotKeys: systemAreaShot),
                "the default screenshot shortcut stays clear of the system list")
         suite.expect(!GlobalShortcut.matchesSystemShortcut(
@@ -334,7 +334,7 @@ enum UpdateFeatureTests {
         suite.expect(!GlobalShortcut.matchesLiveSystemShortcut(
                     GlobalShortcut(keyCode: 0xFFFF, modifiers: [.command, .shift]), entries: liveTable),
                "an unassigned key code never matches a live entry")
-        suite.expect(!GlobalShortcut.matchesLiveSystemShortcut(.screenshotDefault, entries: liveTable),
+        suite.expect(!GlobalShortcut.matchesLiveSystemShortcut(.colorPickerDefault, entries: liveTable),
                "the default screenshot shortcut stays clear of the live table")
         suite.expect(!GlobalShortcut.matchesLiveSystemShortcut(
                     GlobalShortcut(keyCode: 21, modifiers: [.command, .shift]), entries: []),
@@ -377,7 +377,7 @@ enum UpdateFeatureTests {
                 shortcut, liveEntries: [], symbolicHotKeys: fallback, role: role),
                    "the switcher shortcut exception also respects remapped keys in the fallback table")
             suite.expect(GlobalShortcut.conflictsWithSystemShortcut(
-                shortcut, liveEntries: live, symbolicHotKeys: fallback, role: .screenshot),
+                shortcut, liveEntries: live, symbolicHotKeys: fallback, role: .colorPicker),
                    "other tools cannot take the switcher's native shortcuts")
             let overlapping = live + [LiveSystemShortcut(id: 30, shortcut: shortcut, enabled: true)]
             suite.expect(GlobalShortcut.conflictsWithSystemShortcut(
@@ -467,11 +467,6 @@ enum UpdateFeatureTests {
                "settings search finds a page by an option living inside it")
         suite.expect(!SettingsSearchSupport.matches(query: "lid", title: "Energy", keywords: []),
                "without keywords the same query stays a miss")
-        suite.expect(SettingsSearchSupport.matches(
-            query: "preview position",
-            title: FeatureStrings.screenshot(.enUS).pageTitle,
-            keywords: [FeatureStrings.screenshot(.enUS).previewPositionLabel]),
-               "preview position is a searchable Screenshot keyword")
         suite.expect(SettingsSearchSupport.matches(query: "hide",
                                              title: Strings.enUS.tabSwitcher,
                                              keywords: [Strings.enUS.dockClickHide]),
@@ -487,7 +482,7 @@ enum UpdateFeatureTests {
                     title: FeatureStrings.screenshot(.enUS).screenCaptureTitle,
                     keywords: captureSearchKeywords)
                 && SettingsSearchSupport.matches(
-                    query: "line breaks",
+                    query: "text capture",
                     title: FeatureStrings.screenshot(.enUS).screenCaptureTitle,
                     keywords: captureSearchKeywords),
                "Screen capture tools and their options find the one settings page")

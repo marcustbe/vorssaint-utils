@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var popoverDismissMonitor: Any?
     private var popoverLocalDismissMonitor: Any?
     private var popoverKeyboardMonitor: Any?
+    private var toolSettingsMonitor: Any?
     private var popoverIsClosing = false
     /// Counts close fades, so a fade cut short by a reopen never closes the
     /// panel shown after it.
@@ -91,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // appearance and then repainted.
         AppAppearanceController.shared.apply()
         GlobalShortcut.startObservingKeyboardLayout()
+        installToolSettingsShortcut()
+        CommandBarCLI.startListening()
         // UNUserNotificationCenter aborts in a process without a bundle;
         // guard keeps ad-hoc runs of the bare binary alive for probing.
         if Bundle.main.bundleIdentifier != nil {
@@ -109,6 +112,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         DispatchQueue.global(qos: .utility).async {
             RecorderGIFWorkspace.sweep()
+        }
+        // Other apps (Timeline) can start Explain and add to its takes.
+        ExplainBridge.listen()
+        // A take cut short by a crash left the sound muted: unmute it now.
+        ExplainOutputMute.restoreLeftover()
+        // Explain takes cut short by a crash or quit become normal recordings.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            ExplainRecorder.recoverAtLaunch()
         }
 
         // Shape a clean install before any feature can create a listener,
@@ -194,6 +206,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // One binding per feature: only available features are touched, so a
         // feature switched off in the hub never even instantiates here.
         FeatureRuntime.shared.syncAtLaunch()
+        // After the features claimed fn: hands back a Globe key setting left
+        // over from a crash when nothing binds fn any more.
+        GlobeKeyGuard.shared.settle()
         if !AppFeature.finderNewFile.isAvailable { FinderNewFileService.suspend() }
         if AppFeature.monitorPower.isAvailable, PowerSampler.hasInternalBattery {
             MaxCapacityProbe.shared.refreshIfStale()
@@ -213,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     .dockPreview, .finderCutPaste, .finderRename, .autoQuit, .dockClick,
                     .middleClick, .windowMaximizer, .keyboardDebounce, .windowLayout,
                     .textSnippets, .brightness, .radialMenu, .mouseButtonShortcuts,
-                    .mouseClickDebounce, .superKey, .quitWindowProtection, .mixer, .musicBlock, .notch,
+                    .mouseClickDebounce, .sideButtonScroll, .superKey, .quitWindowProtection, .mixer, .musicBlock, .notch,
                 ]
                 // Cleaning Mode owns these taps until it releases the lock.
                 if AppFeature.cleaningMode.isAvailable && CleaningModeManager.shared.isActive {
@@ -355,7 +370,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return .terminateCancel
         }
         let finderPending = FinderNewFileService.beginTermination()
-        _ = ScreenCaptureService.shared.cancelCountdownIfActive()
         let audioPending = ScreenRecorderService.shared.beginTermination()
         if !finderPending && !audioPending && InputSourceBorrow.restoreTo == nil {
             guard FeatureRuntime.shared.prepareRelaunchIfRequested() else {
@@ -385,10 +399,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        // Closes a running Explain take's voice and journal for recovery.
+        ExplainRecorder.prepareForTermination()
         InputSourceBorrow.restore()
+        // fn's own system action (emoji, input source, dictation) comes back.
+        GlobeKeyGuard.shared.releaseForQuit()
+        // AltTab turned the system ⌘⇥ off while it held the shortcut; it is a persisted setting.
+        AltTabService.shared.stopForQuit()
         if AppFeature.notch.isAvailable { NotchService.shared.stop(restoreCapture: false) }
         // Quitting properly means the start worked, whenever it happened.
         endStartupWatch()
+        // Before the brightness service, which restores its own displays.
+        ScreenOffManager.shared.stop()
         if AppFeature.brightness.isAvailable {
             BrightnessService.shared.restoreDisplaysBeforeTermination()
         }
@@ -407,6 +429,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         AppSwitcher.shared.suspend()
         MouseButtonShortcutService.shared.suspend()
         MiddleClickService.shared.suspend()
+        TrackpadFlipService.shared.suspend()
+        SideButtonScrollService.shared.suspend()
         ScrollInverter.shared.suspend()
         SmoothScrollService.shared.suspend()
         if AppFeature.mouseAcceleration.isAvailable
@@ -558,6 +582,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         AppAppearanceController.shared.follow(panel: popover)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            SystemMonitor.shared.primePanelReadings()
+        }
     }
 
     /// Shown and not on its way out. A click on a panel that is fading out
@@ -1861,10 +1888,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             menu.addItem(shelfItem)
         }
 
-        let updatesItem = NSMenuItem(title: strings.menuCheckUpdates, action: #selector(menuCheckUpdates), keyEquivalent: "")
-        updatesItem.target = self
-        menu.addItem(updatesItem)
-
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: strings.menuQuit, action: #selector(quitApp), keyEquivalent: "q")
@@ -1893,6 +1916,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func menuOpenSettings() {
         openSettingsWindow()
+    }
+
+    /// Command-comma in a tool's own window (scratchpad, terminal, ...)
+    /// opens that tool's page in Settings, not whichever page was open last.
+    /// A monitor rather than the menu item: these panels never make the app
+    /// active, and a text or terminal view in them may take the key first.
+    private func installToolSettingsShortcut() {
+        toolSettingsMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.capsLock, .numericPad, .function]) == .command,
+                  event.charactersIgnoringModifiers == ",",
+                  let feature = event.window?.settingsFeature,
+                  let self else { return event }
+            SettingsRouter.shared.request(feature.settingsDestination, sidebarFeature: feature)
+            self.openSettingsWindow()
+            return nil
+        }
     }
 
     @objc private func menuOpenUninstaller() {
@@ -2042,7 +2082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let window = SettingsWindow(contentViewController: host)
             window.isMouseButtonCaptureActive = { MouseButtonShortcutService.isCaptureActive }
             // .miniaturizable so the Window menu's Minimize (Cmd+M) actually works.
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.styleMask = SettingsWindow.standardStyleMask
             window.collectionBehavior = SettingsWindowSupport.collectionBehavior
             host.view.widthAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentWidth).isActive = true
             host.view.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentHeight).isActive = true

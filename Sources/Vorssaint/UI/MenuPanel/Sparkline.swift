@@ -15,7 +15,6 @@ struct Sparkline: View {
     var maxValue: Double? = nil
     var fillOpacity: Double = 0.16
     var lineWidth: CGFloat = 1.5
-    var showsZeroBaseline = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -33,13 +32,6 @@ struct Sparkline: View {
                         LinearGradient(colors: [color.opacity(fillOpacity), color.opacity(0)],
                                        startPoint: .top, endPoint: .bottom)
                     )
-                    if showsZeroBaseline {
-                        Path { path in
-                            path.move(to: CGPoint(x: 0, y: baselineY))
-                            path.addLine(to: CGPoint(x: geometry.size.width, y: baselineY))
-                        }
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
-                    }
                     Path { path in
                         path.move(to: points[0])
                         points.dropFirst().forEach { path.addLine(to: $0) }
@@ -66,8 +58,8 @@ struct Sparkline: View {
 }
 
 extension View {
-    /// Marks the top of a graph with a dashed rule and names its value on that
-    /// rule, so the number reads as the scale and not as a sample.
+    /// Names the value at the top of a graph in a small line above it, so the
+    /// number reads as the scale and never sits on the curve.
     func graphCeilingLabel(_ text: String) -> some View {
         modifier(GraphCeilingLabel(text: text))
     }
@@ -79,28 +71,14 @@ private struct GraphCeilingLabel: ViewModifier {
 
     func body(content: Content) -> some View {
         if visible {
-            content
-                .overlay {
-                    GeometryReader { geometry in
-                        Path { path in
-                            path.move(to: CGPoint(x: 0, y: 0.5))
-                            path.addLine(to: CGPoint(x: geometry.size.width, y: 0.5))
-                        }
-                        .stroke(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                    }
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(text)
+                    .font(.system(size: 9))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
                     .allowsHitTesting(false)
-                }
-                // Over the oldest samples, so the newest stay clear.
-                .overlay(alignment: .topLeading) {
-                    Text(text)
-                        .font(.system(size: 9))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 3)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 3))
-                        .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                        .allowsHitTesting(false)
-                }
+                content
+            }
         } else {
             content
         }

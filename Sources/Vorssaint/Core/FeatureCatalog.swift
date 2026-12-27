@@ -14,21 +14,21 @@ import Foundation
 /// primary control when no enable choice was saved before.
 enum AppFeature: String, CaseIterable {
     // Windows and Dock
-    case switcher, dockPreview, dockClick, windowMaximizer, windowLayout, autoQuit, spacesOrder
+    case switcher, altTab, dockPreview, dockClick, windowMaximizer, windowLayout, autoQuit, spacesOrder
     // Mouse and keyboard
     case scrollInverter, scrollHorizontal, scrollZoom, focusFollowsMouse, smoothScroll, linearScroll, scrollSpeed, mouseAcceleration, mouseNavigation, mouseButtonShortcuts, middleClick,
-         mouseClickDebounce, keyboardDebounce, textSnippets, superKey, quitWindowProtection
+         mouseClickDebounce, keyboardDebounce, textSnippets, superKey, quitWindowProtection, trackpadToggle, trackpadFlip, sideButtonScroll
     // Clipboard and files
     case clipboardHistory, pastePlain, finderCutPaste, finderRename, finderNewFile, shelf, urlCleaner,
          diskImageInstaller
     // Sound
-    case mixer, soundOutputSwitcher, audioPriority, micMute, musicBlock
+    case mixer, soundOutputSwitcher, audioPriority, micMute, musicBlock, boothMic
     // Energy and display
     case keepAwake, brightness, extraBrightness, bluetoothSleep
     // Tools
-    case quickLauncher, quickToggles, quitApps, colorPicker, screenOCR, cleaningMode, mediaTools,
-         cleaner, uninstaller, homebrew, appUpdates, screenshot, cameraPreview, radialMenu, scratchpad,
-         commandBar, screenRecorder, wallpaper, killProcess, portManager
+    case quickLauncher, quickToggles, quitApps, colorPicker, capture, cleaningMode, screenOff, emojiPicker, teleprompter, terminal, mediaTools,
+         cleaner, uninstaller, homebrew, appUpdates, cameraPreview, radialMenu, appRing, scratchpad,
+         commandBar, screenRecorder, wallpaper, killProcess, portManager, audioDownload
     // Dynamic Island, then its extensions
     case notch, notchCalendar, notchNotifications, notchGestures, notchTimer, notchAccessories, notchLyrics,
          notchQueue, notchLiveEqualizer, notchDownloads, notchAgents, notchWatch, notchMascot
@@ -82,8 +82,8 @@ extension AppFeature {
                     ).isEmpty)
         // Watch asks when an area is chosen and checks on every reading. The
         // companion uses no permission at all.
-        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .notchWatch,
-             .notchMascot, .finderNewFile:
+        case .capture, .cleaningMode, .screenOff, .emojiPicker, .teleprompter, .terminal, .commandBar, .screenRecorder, .wallpaper, .notchWatch,
+             .notchMascot, .trackpadToggle, .trackpadFlip, .audioDownload, .boothMic, .finderNewFile:
             return false
         default:
             return true
@@ -101,21 +101,23 @@ extension AppFeature {
 
     var group: FeatureGroup {
         switch self {
-        case .switcher, .dockPreview, .dockClick, .windowMaximizer, .windowLayout, .autoQuit, .spacesOrder:
+        case .switcher, .altTab, .dockPreview, .dockClick, .windowMaximizer, .windowLayout, .autoQuit, .spacesOrder:
             return .windowsDock
         case .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
-             .keyboardDebounce, .textSnippets, .superKey, .quitWindowProtection, .mouseClickDebounce:
+             .keyboardDebounce, .textSnippets, .superKey, .quitWindowProtection, .mouseClickDebounce,
+             .trackpadToggle, .trackpadFlip, .sideButtonScroll:
             return .mouseKeyboard
         case .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .finderNewFile, .shelf, .urlCleaner,
              .diskImageInstaller:
             return .clipboardFiles
-        case .mixer, .soundOutputSwitcher, .audioPriority, .micMute, .musicBlock:
+        case .mixer, .soundOutputSwitcher, .audioPriority, .micMute, .musicBlock, .boothMic:
             return .sound
         case .keepAwake, .brightness, .extraBrightness, .bluetoothSleep:
             return .energyDisplay
-        case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
-             .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager:
+        case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .capture, .cleaningMode, .screenOff, .emojiPicker, .teleprompter, .terminal,
+             .mediaTools, .cleaner, .uninstaller, .homebrew, .appUpdates, .cameraPreview, .radialMenu,
+             .appRing, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager,
+             .audioDownload:
             return .tools
         case .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
@@ -130,6 +132,7 @@ extension AppFeature {
     var symbolName: String {
         switch self {
         case .switcher: return "rectangle.on.rectangle"
+        case .altTab: return "rectangle.stack"
         case .dockPreview: return "dock.rectangle"
         case .dockClick: return "dock.arrow.down.rectangle"
         case .windowMaximizer: return "arrow.up.left.and.arrow.down.right"
@@ -167,6 +170,7 @@ extension AppFeature {
         case .soundOutputSwitcher: return "hifispeaker"
         case .audioPriority: return "list.number"
         case .micMute: return "mic.slash"
+        case .boothMic: return "waveform.and.mic"
         case .musicBlock: return "music.note"
         case .keepAwake: return "moon.zzz.fill"
         case .brightness: return "display.2"
@@ -176,14 +180,14 @@ extension AppFeature {
         case .quickToggles: return "togglepower"
         case .quitApps: return "xmark.app"
         case .colorPicker: return "eyedropper"
-        case .screenOCR: return "text.viewfinder"
+        case .capture: return "camera.viewfinder"
         case .cleaningMode: return "bubbles.and.sparkles"
+        case .screenOff: return "display"
         case .mediaTools: return "photo.on.rectangle.angled"
         case .cleaner: return "sparkles"
         case .uninstaller: return "trash"
         case .homebrew: return "shippingbox"
         case .appUpdates: return "arrow.down.app"
-        case .screenshot: return "camera.viewfinder"
         case .screenRecorder: return "record.circle"
         case .cameraPreview: return "web.camera"
         case .wallpaper: return "photo.on.rectangle"
@@ -201,7 +205,15 @@ extension AppFeature {
         case .notchMascot: return "face.smiling"
         case .notch: return "macbook"
         case .radialMenu: return "circle.grid.cross"
+        case .appRing: return "circle.dotted.circle"
+        case .trackpadToggle: return "rectangle.and.hand.point.up.left"
+        case .trackpadFlip: return "rectangle.landscape.rotate"
+        case .sideButtonScroll: return "computermouse"
+        case .audioDownload: return "waveform.badge.plus"
         case .scratchpad: return "note.text"
+        case .emojiPicker: return "face.smiling"
+        case .teleprompter: return "scroll"
+        case .terminal: return "apple.terminal"
         case .commandBar: return "command"
         case .killProcess: return "xmark.octagon"
         case .portManager: return "network"
@@ -237,6 +249,7 @@ extension AppFeature {
     var enabledKeys: [String] {
         switch self {
         case .switcher: return [DefaultsKey.switcherEnabled]
+        case .altTab: return [DefaultsKey.altTabEnabled]
         case .dockPreview: return [DefaultsKey.dockPreviewEnabled]
         case .dockClick: return [DefaultsKey.dockClickMinimize,
                                  DefaultsKey.dockClickHide,
@@ -277,10 +290,16 @@ extension AppFeature {
         case .notchMascot: return [DefaultsKey.notchMascotEnabled]
         case .notch: return [DefaultsKey.notchEnabled]
         case .radialMenu: return [DefaultsKey.radialMenuEnabled]
+        case .appRing: return [DefaultsKey.appRingEnabled]
+        case .trackpadToggle: return [DefaultsKey.trackpadToggleShortcutEnabled]
+        case .trackpadFlip: return [DefaultsKey.trackpadFlipEnabled]
+        case .sideButtonScroll: return [DefaultsKey.sideButtonScrollEnabled]
+        case .audioDownload: return [DefaultsKey.audioDownloadShortcutEnabled]
         case .clipboardHistory: return [DefaultsKey.clipboardHistoryEnabled]
         case .pastePlain: return [DefaultsKey.pastePlainEnabled]
         case .finderCutPaste: return [DefaultsKey.finderCutPasteEnabled,
-                                      DefaultsKey.finderPasteImageAsFile]
+                                      DefaultsKey.finderPasteImageAsFile,
+                                      DefaultsKey.finderCopyPathAsText]
         case .finderRename: return [DefaultsKey.finderRenameEnabled]
         case .finderNewFile: return [DefaultsKey.finderNewFileEnabled]
         case .shelf: return [DefaultsKey.shelfEnabled]
@@ -289,12 +308,13 @@ extension AppFeature {
         case .audioPriority: return [DefaultsKey.audioPriorityOutputEnabled,
                                      DefaultsKey.audioPriorityInputEnabled]
         case .musicBlock: return [DefaultsKey.musicBlockEnabled]
+        case .boothMic: return [DefaultsKey.boothMicOn]
         case .brightness: return [DefaultsKey.brightnessControlEnabled]
         case .extraBrightness: return [DefaultsKey.extraBrightnessEnabled]
         case .bluetoothSleep: return [DefaultsKey.bluetoothSleepEnabled]
         case .windowLayout, .diskImageInstaller, .mixer, .micMute, .keepAwake,
-             .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
-             .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .scratchpad,
+             .quickLauncher, .quickToggles, .quitApps, .colorPicker, .capture, .cleaningMode, .screenOff, .emojiPicker, .teleprompter, .terminal,
+             .mediaTools, .cleaner, .uninstaller, .homebrew, .appUpdates, .cameraPreview, .scratchpad,
              .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,
              .connectedDevices, .fanControl:
@@ -357,9 +377,9 @@ extension AppFeature {
         case .mouseAcceleration, .spacesOrder:
             return []
         case .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
-             .keyboardDebounce, .textSnippets, .superKey, .mouseClickDebounce,
+             .keyboardDebounce, .textSnippets, .superKey, .mouseClickDebounce, .sideButtonScroll,
              .dockClick, .windowMaximizer, .windowLayout,
-             .autoQuit, .quitWindowProtection, .cleaningMode, .pastePlain, .radialMenu,
+             .autoQuit, .quitWindowProtection, .cleaningMode, .pastePlain, .radialMenu, .appRing,
              // The bar reads other apps' menus and windows and types at the
              // caret, all of it through Accessibility.
              .commandBar:
@@ -373,14 +393,15 @@ extension AppFeature {
         // (dark mode included) works without a permission.
         case .quickToggles: return [.automationFinder]
         case .switcher: return [.accessibility, .screenRecording]
+        case .altTab: return [.accessibility]
         case .dockPreview: return [.accessibility, .screenRecording]
-        case .screenOCR: return [.screenRecording]
-        case .screenshot: return [.screenRecording]
+        case .capture: return [.screenRecording]
         // The sound of the Mac is read through an audio grant of its own.
         // Microphone access stays contextual, and Accessibility only keeps
         // typing timing.
         case .screenRecorder: return [.screenRecording, .accessibility, .audioCapture, .microphone]
         case .cameraPreview: return [.camera]
+        case .boothMic: return [.microphone]
         case .keepAwake: return [.accessibility]
         case .brightness: return [.accessibility]
         case .cleaner: return [.fullDiskAccess, .filesAndFolders, .notifications]
@@ -394,8 +415,8 @@ extension AppFeature {
         case .clipboardHistory, .shelf, .urlCleaner,
              .soundOutputSwitcher, .audioPriority,
              .extraBrightness, .bluetoothSleep, .quickLauncher, .colorPicker, .micMute, .mediaTools,
-             .scratchpad, .wallpaper, .monitorGPU, .monitorNetwork, .connectedDevices, .fanControl, .killProcess,
-             .portManager,
+             .scratchpad, .screenOff, .emojiPicker, .teleprompter, .terminal, .wallpaper, .monitorGPU, .monitorNetwork, .connectedDevices, .fanControl, .killProcess,
+             .portManager, .trackpadToggle, .trackpadFlip, .audioDownload,
              // Each app gets the ordinary quit request it would from its own menu.
              .quitApps:
             return []
@@ -409,7 +430,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .notchWatch:
+             .micMute, .musicBlock, .notchWatch, .boothMic:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }
@@ -487,8 +508,8 @@ extension AppFeature {
              .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .shelf, .urlCleaner,
              .mixer, .soundOutputSwitcher, .micMute, .musicBlock,
              .keepAwake, .brightness, .extraBrightness, .bluetoothSleep,
-             .quickLauncher, .quickToggles, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
-             .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
+             .quickLauncher, .quickToggles, .colorPicker, .cleaningMode, .mediaTools,
+             .cleaner, .uninstaller, .homebrew, .appUpdates, .cameraPreview, .radialMenu,
              .scratchpad, .commandBar, .screenRecorder,
              .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
@@ -496,7 +517,9 @@ extension AppFeature {
              .connectedDevices:
             return true
         case .focusFollowsMouse, .scrollHorizontal, .scrollZoom, .linearScroll, .scrollSpeed, .diskImageInstaller, .audioPriority,
-             .wallpaper, .killProcess, .portManager, .fanControl, .notchMascot, .spacesOrder, .quitApps, .finderNewFile:
+             .wallpaper, .killProcess, .portManager, .fanControl, .notchMascot, .spacesOrder, .quitApps,
+             .screenOff, .appRing, .altTab, .emojiPicker, .teleprompter, .terminal, .trackpadToggle, .trackpadFlip, .sideButtonScroll, .audioDownload,
+             .capture, .boothMic, .finderNewFile:
             return false
         }
     }
@@ -557,6 +580,7 @@ extension AppFeature {
                 return boolFor(DefaultsKey.preciseVolumeRollerEnabled)
             case (.brightness, .accessibility):
                 return boolFor(DefaultsKey.brightnessKeysEnabled)
+                    || boolFor(DefaultsKey.brightnessKeysFollowFocus)
                     || boolFor(DefaultsKey.brightnessOSDEnabled)
                     || (boolFor(DefaultsKey.displayVolumeEnabled) && boolFor(DefaultsKey.displayVolumeKeysEnabled))
                     || BrightnessSupport.KeyStep.sanitized(stringFor(DefaultsKey.brightnessKeyStep)) != .standard

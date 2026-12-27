@@ -81,6 +81,10 @@ final class FinderCutPaste: ObservableObject {
         }
     }
     private var fallbackGeneration = 0
+    private var copyPathEnabled = false
+    private var copyPathGeneration = 0
+    private let copyPathState = FinderCopyPathState()
+    private var copyPathObserver: NSObjectProtocol?
     private var imagePasteInProgress = false
     private var appObserver: NSObjectProtocol?
 
@@ -106,13 +110,17 @@ final class FinderCutPaste: ObservableObject {
         showHUD = UserDefaults.standard.object(forKey: DefaultsKey.finderCutPasteShowHUD) as? Bool ?? true
         pasteImageAsFileEnabled = available
             && UserDefaults.standard.bool(forKey: DefaultsKey.finderPasteImageAsFile)
-        if SessionActivitySupport.tapShouldRun(featureWanted: cutPasteEnabled || pasteImageAsFileEnabled,
+        copyPathEnabled = available
+            && UserDefaults.standard.bool(forKey: DefaultsKey.finderCopyPathAsText)
+        if SessionActivitySupport.tapShouldRun(featureWanted: cutPasteEnabled || pasteImageAsFileEnabled
+                                                    || copyPathEnabled,
                                                accessibilityGranted: AXIsProcessTrusted(),
                                                sessionIsActive: SessionActivity.shared.isActive) {
             installTap()
         } else {
             removeTap()
         }
+        syncCopyPathObserver()
         if cutPasteEnabled {
             installAppObserver()
         } else {
@@ -127,6 +135,8 @@ final class FinderCutPaste: ObservableObject {
     /// leave a live tap behind.
     func suspend() {
         removeTap()
+        copyPathEnabled = false
+        syncCopyPathObserver()
         removeAppObserver()
         clearMarks()
     }
@@ -315,7 +325,17 @@ final class FinderCutPaste: ObservableObject {
             cutAsync()
         case .copy:
             // Copy supersedes the marks but still belongs to Finder.
-            if cutPasteEnabled, !marked.isEmpty, confirm(consume: false) { clearMarks() }
+            let clears = cutPasteEnabled && !marked.isEmpty
+            // ⇧⌘C is Finder's Go to Computer; ⌥⌘C (Copy as Pathname) never
+            // reaches here.
+            let copiesPath = copyPathEnabled && !shift
+            guard clears || copiesPath else { return }
+            // Read before Finder can see the key, or its own write would
+            // already be counted.
+            let previousChangeCount = NSPasteboard.general.changeCount
+            guard confirm(consume: false) else { return }
+            if clears { clearMarks() }
+            if copiesPath { copyPathAfterFinderCopy(previousChangeCount: previousChangeCount) }
         case .paste:
             let hasCut = cutPasteEnabled && !marked.isEmpty
             var canPasteImage: Bool { pasteImageAsFileEnabled && !shift && !imagePasteInProgress }
@@ -335,6 +355,74 @@ final class FinderCutPaste: ObservableObject {
             // after handing the same count to the image reader.
             if hasCut { clearMarks() }
         }
+    }
+
+    // MARK: - Copy path as text
+
+    /// Finder writes its copy after the keystroke passes, so watch the change
+    /// count for up to two seconds and remember the copied paths. Nothing
+    /// selected means no change, and the watch simply runs out. The copy
+    /// itself stays as Finder wrote it while Finder is in front.
+    private func copyPathAfterFinderCopy(previousChangeCount: Int) {
+        copyPathGeneration += 1
+        let generation = copyPathGeneration
+        let deadline = Date().addingTimeInterval(2)
+        let state = copyPathState
+        func poll() {
+            GeneralPasteboardAccess.shared.async({ () -> Bool in
+                let pasteboard = NSPasteboard.general
+                let changeCount = pasteboard.changeCount
+                guard changeCount != previousChangeCount else { return false }
+                if let paths = FinderCopyPathSupport.copiedPaths(pasteboard) {
+                    state.remember(paths, changeCount: changeCount)
+                } else {
+                    state.forget()
+                }
+                return true
+            }, then: { [weak self] done in
+                guard let self else { return }
+                if done {
+                    // Already left Finder while the copy was being read.
+                    if !self.isFinderFrontmost { self.copyPathFollowFrontApp() }
+                    return
+                }
+                guard generation == self.copyPathGeneration, Date() < deadline else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { poll() }
+            })
+        }
+        poll()
+    }
+
+    private func syncCopyPathObserver() {
+        if copyPathEnabled {
+            guard copyPathObserver == nil else { return }
+            copyPathObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.copyPathFollowFrontApp()
+            }
+        } else {
+            if let observer = copyPathObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                copyPathObserver = nil
+            }
+            copyPathState.forget()
+        }
+    }
+
+    /// Files while Finder is in front, the paths as text everywhere else.
+    private func copyPathFollowFrontApp() {
+        guard copyPathEnabled else { return }
+        let wanted: FinderCopyPathSupport.Form = isFinderFrontmost ? .files : .text
+        let state = copyPathState
+        GeneralPasteboardAccess.shared.async({
+            state.follow(wanted, pasteboard: NSPasteboard.general)
+        }, then: { changeCount in
+            // The switch is not a new copy; keep it out of the history.
+            if let changeCount { ClipboardHistoryService.shared.ignoreNextChange(upTo: changeCount) }
+        })
     }
 
     // MARK: - Paste image as file

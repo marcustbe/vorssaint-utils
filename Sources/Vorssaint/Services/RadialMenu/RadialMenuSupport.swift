@@ -354,10 +354,11 @@ enum RadialMenuTool: String, Codable, CaseIterable, Identifiable {
 
     var feature: AppFeature {
         switch self {
-        case .screenshot: return .screenshot
+        // Saved slices keep these raw values; both now run Capture.
+        case .screenshot: return .capture
         case .screenRecorder: return .screenRecorder
         case .colorPicker: return .colorPicker
-        case .screenOCR: return .screenOCR
+        case .screenOCR: return .capture
         case .micMute: return .micMute
         case .clipboardHistory: return .clipboardHistory
         case .quickLauncher: return .quickLauncher

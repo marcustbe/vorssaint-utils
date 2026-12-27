@@ -1651,6 +1651,9 @@ enum RepositoryFeatureTests {
             }
             guard code.contains("CFRunLoopAddSource(CFRunLoopGetMain()") else { continue }
             mainRunLoopTapOwners += 1
+            // The pen draws in its own window, and its tap only exists while
+            // the pen is armed during a recording.
+            if file == "Services/Explain/ExplainPen.swift" { continue }
             for creation in creations {
                 let arguments = creation.components(separatedBy: "callback:").first ?? ""
                 if !arguments.contains("options: .listenOnly")
@@ -1726,7 +1729,10 @@ enum RepositoryFeatureTests {
         suite.expect(breakingFrench.isEmpty,
                "French keeps its punctuation on the line it belongs to (\(Set(breakingFrench).sorted().prefix(4).joined(separator: ", ")))")
 
+        // The panel outlines (`GlassFill.line` and `.raisedLine`) live with the
+        // blended glass fills since 2026-12-20.
         let themeSource = repository.source(at: "Sources/Vorssaint/UI/Theme.swift")
+            + repository.source(at: "Sources/Vorssaint/UI/GlassFill.swift")
         let raisedReads = themeSource
             .components(separatedBy: "accessibilityDisplayShouldIncreaseContrast").count - 1
         suite.expect(raisedReads == 2,
@@ -1735,7 +1741,9 @@ enum RepositoryFeatureTests {
         // Every formatted decimal explicitly chooses its locale. Long calls
         // may put that locale on either of the next two lines.
         var regionlessDecimals: [String] = []
-        for path in repository.swiftPaths {
+        // AltTab and SwiftTerm are vendored with their own conventions.
+        for path in repository.swiftPaths
+        where !path.hasPrefix("Sources/AltTab/") && !path.hasPrefix("Sources/SwiftTerm/") {
             let lines = repository.lines(at: path)
             for (index, line) in lines.enumerated() {
                 let statement = lines[index...min(index + 2, lines.count - 1)].joined()

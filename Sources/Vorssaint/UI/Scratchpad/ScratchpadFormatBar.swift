@@ -34,7 +34,7 @@ struct ScratchpadFormatBar: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 4) {
-                ForEach(ScratchpadMark.allCases, id: \.self) { markButton($0) }
+                ForEach(ScratchpadMark.islandRow, id: \.self) { markButton($0) }
             }
         }
         .scrollIndicators(.hidden)
@@ -58,5 +58,88 @@ struct ScratchpadFormatBar: View {
         .buttonStyle(.plain)
         .help(text.label(for: mark))
         .accessibilityLabel(text.label(for: mark))
+    }
+}
+
+/// The floating pad's formats, laid out after Raycast's: one glass capsule
+/// with headings and text styles behind menus, link and inline code, then
+/// code block and quote, then lists behind a menu. SF Symbols throughout.
+struct ScratchpadFormatCapsule: View {
+    @ObservedObject private var service = ScratchpadService.shared
+    @ObservedObject private var l10n = L10n.shared
+
+    private var text: ScratchpadFeatureStrings { FeatureStrings.scratchpad(l10n.language) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            menu(symbol: "textformat.size", label: text.markHeading, marks: [.heading1, .heading2, .heading3])
+            menu(symbol: "character.cursor.ibeam", label: text.markTextStyle,
+                 marks: [.bold, .italic, .strikethrough])
+            button(.link)
+            button(.code)
+            separator
+            button(.codeBlock)
+            button(.quote)
+            separator
+            menu(symbol: "list.bullet", label: text.markList, marks: [.bullet, .numbered, .task])
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 32)
+        .fixedSize()
+        .modifier(ScratchpadRoundButtonBackground(shape: Capsule(), interactive: false))
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.15))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 4)
+    }
+
+    private func button(_ mark: ScratchpadMark) -> some View {
+        Button { service.apply(mark) } label: {
+            Image(systemName: mark.symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(text.label(for: mark))
+        .accessibilityLabel(text.label(for: mark))
+    }
+
+    private func menu(symbol: String, label: String, marks: [ScratchpadMark]) -> some View {
+        Menu {
+            ForEach(marks, id: \.self) { mark in
+                if mark == .task {
+                    // Shows the pad's own Shift-Command-L next to it; the pad's
+                    // key monitor is what answers the key.
+                    Button { service.apply(mark) } label: {
+                        Label(text.label(for: mark), systemImage: mark.symbol)
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                } else {
+                    Button { service.apply(mark) } label: {
+                        Label(text.label(for: mark), systemImage: mark.symbol)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(height: 28)
+            .padding(.horizontal, 5)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

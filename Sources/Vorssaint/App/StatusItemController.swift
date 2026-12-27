@@ -1050,6 +1050,9 @@ enum BlackHoleGlyph {
     /// costs about a point of what is asked for here.
     private static let symbolHeight: CGFloat = 16
 
+    /// Room left on each side of a system symbol's ink in its canvas.
+    private static let symbolSideMargin: CGFloat = 1
+
     /// Both scale representations go into one NSImage — loading the 1x file
     /// alone would render blurry on Retina menu bars.
     private static let base: NSImage? = {
@@ -1084,7 +1087,7 @@ enum BlackHoleGlyph {
     /// macOS that came with a settings backup.
     static func customMark(named name: String) -> NSImage? {
         guard !name.isEmpty else { return nil }
-        return fixedSizeSymbol(named: name)
+        return fixedSizeSymbol(named: name, canvasWidth: nil)
     }
 
     static func image(active: Bool) -> NSImage? {
@@ -1097,7 +1100,11 @@ enum BlackHoleGlyph {
                             tint: KeepAwakeIconTint = .orange) -> NSImage? {
         let source: NSImage?
         if let symbolName = style.systemSymbolName {
-            source = fixedSizeSymbol(named: symbolName, drop: style.menuBarDrop)
+            // On the chosen symbol's canvas when there is one, so activation
+            // never shifts nearby items; widened only for a wider symbol.
+            let chosenWidth = customMark(named: chosenSymbolName)?.size.width
+            source = fixedSizeSymbol(named: symbolName, drop: style.menuBarDrop,
+                                     canvasWidth: chosenWidth ?? pointSize.width)
         } else {
             source = mark()
         }
@@ -1109,13 +1116,17 @@ enum BlackHoleGlyph {
         return tintedImage(source, color: color) ?? fallback(active: true)
     }
 
-    /// System symbols have different natural widths. Center them inside the
-    /// same canvas as the app glyph so activation never shifts nearby items.
+    /// System symbols have different natural widths. A symbol chosen as the
+    /// menu bar icon (canvasWidth nil) gets a canvas just wider than its ink,
+    /// so a compact symbol sits as tight as other apps' icons instead of in
+    /// the wide mark's 26 pt slot. The active styles pass the canvas of the
+    /// icon they stand in for, at least as wide as their own ink.
     ///
     /// Sized by the symbol's ink rather than its bounding box: SF Symbols pad
     /// their box by different amounts, so fitting the box leaves each style a
     /// different, smaller size than asked for.
-    private static func fixedSizeSymbol(named name: String, drop: CGFloat = 0) -> NSImage? {
+    private static func fixedSizeSymbol(named name: String, drop: CGFloat = 0,
+                                        canvasWidth: CGFloat?) -> NSImage? {
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .semibold)),
               symbol.size.width > 0,
@@ -1128,7 +1139,10 @@ enum BlackHoleGlyph {
         // Offsets used to center the ink rather than the padded box.
         let inkOrigin = NSPoint(x: ink.minX * scale, y: ink.minY * scale)
         let inkSize = NSSize(width: ink.width * scale, height: ink.height * scale)
-        let image = NSImage(size: pointSize, flipped: false) { rect in
+        // 1 pt each side keeps antialiased ink off the canvas edge.
+        let ownWidth = min(ceil(inkSize.width) + symbolSideMargin * 2, pointSize.width)
+        let canvas = NSSize(width: max(canvasWidth ?? ownWidth, ownWidth), height: pointSize.height)
+        let image = NSImage(size: canvas, flipped: false) { rect in
             let target = NSRect(x: rect.midX - inkOrigin.x - inkSize.width / 2,
                                 y: rect.midY - inkOrigin.y - inkSize.height / 2 - drop,
                                 width: drawSize.width,

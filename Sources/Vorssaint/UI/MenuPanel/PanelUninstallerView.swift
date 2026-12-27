@@ -107,7 +107,7 @@ struct PanelUninstallerView: View {
                 Label(l10n.s.uninstallerChoose, systemImage: "plus.app")
                     .font(.system(size: 11.5, weight: .medium))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panelBordered)
             .controlSize(.small)
 
             Text(l10n.s.uninstallerEmptyNote)
@@ -139,7 +139,7 @@ struct PanelUninstallerView: View {
             .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.35))
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(dropTargeted ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.025))
+                    .glassFill(dropTargeted ? .accent(0.08) : .primary(0.025))
             )
             .frame(height: 108)
             .overlay(
@@ -189,9 +189,9 @@ struct PanelUninstallerView: View {
     private var resultsState: some View {
         VStack(alignment: .leading, spacing: 10) {
             targetHeader
-            Divider()
+            GlassDivider()
             leftoverList
-            Divider()
+            GlassDivider()
             homebrewStatus
             footer
         }
@@ -248,9 +248,9 @@ struct PanelUninstallerView: View {
     private func categoryGroup(_ group: [AppUninstaller.Leftover],
                                category: AppUninstaller.Category) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label(for: category).uppercased())
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
+            Text(label(for: category))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
             ForEach(group) { item in
                 row(item)
             }
@@ -408,7 +408,7 @@ struct PanelUninstallerView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
+            GlassDivider()
         }
     }
 

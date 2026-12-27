@@ -14,7 +14,7 @@ struct FanControlCurveEditor: View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(curves.indices, id: \.self) { index in
                 curveRule(at: index)
-                if index < curves.count - 1 { Divider().opacity(0.55) }
+                if index < curves.count - 1 { GlassDivider(fill: .line.opacity(0.55)) }
             }
 
             if let source = nextAvailableSource {
@@ -248,7 +248,7 @@ private struct FanControlCurveGraph: View {
             }
             ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.035))
+                    .glassFill(.primary(0.035))
 
                 ForEach(0..<5, id: \.self) { index in
                     let fraction = CGFloat(index) / 4
@@ -257,7 +257,7 @@ private struct FanControlCurveGraph: View {
                         path.addLine(to: CGPoint(x: geometry.size.width - 6,
                                                  y: 6 + fraction * (geometry.size.height - 12)))
                     }
-                    .stroke(Color.secondary.opacity(0.14), lineWidth: 0.5)
+                    .glassStroke(.primary(0.07), lineWidth: 0.5)
                 }
 
                 curvePath.stroke(Color.cyan,
@@ -266,7 +266,7 @@ private struct FanControlCurveGraph: View {
                 ForEach(points.indices, id: \.self) { index in
                     Circle()
                         .fill(Color.cyan)
-                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1))
+                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1))  // glass-fill: a ring round a coloured point
                         .frame(width: draggedPoint == index ? 10 : 8,
                                height: draggedPoint == index ? 10 : 8)
                         .position(position(for: points[index], in: geometry.size))

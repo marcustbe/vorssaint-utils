@@ -97,73 +97,6 @@ enum SettingsFeatureTests {
             suite.expect(sidebar.prefix(3).map(\.id) == [.feature(.scrollInverter), .feature(.scrollHorizontal), .feature(.scrollZoom)],
                          "the sidebar places Zoom beside scrolling in \(language.rawValue)")
         }
-        for (language, strings) in LocalizationTests.languages {
-            let captureRows = SettingsSidebarSupport.items(
-                page: .screenshot, title: "Screen capture", icon: "camera.viewfinder",
-                preferredFeatures: [.screenshot, .screenRecorder, .screenOCR, .colorPicker],
-                includePage: false, isAvailable: { _ in true }, featureTitle: { $0.rawValue })
-            let rows = SettingsSidebarSupport.screenshotRows(captureRows, language: language)
-            let destination = ScreenCaptureTool.scrolling.settingsDestination
-            suite.expect(rows.prefix(3).map(\.id)
-                    == [.feature(.screenshot), .setting(.screenshotScrolling), .feature(.screenRecorder)]
-                    && rows[1].title == FeatureStrings.screenshot(language).scrollingCaptureTitle
-                    && SettingsSidebarSupport.selection(for: destination, in: rows)
-                        == .setting(.screenshotScrolling),
-                         "scrolling screenshot has a localized sidebar row beside Screenshot")
-            let hiddenRows = SettingsSidebarSupport.items(
-                page: .screenshot, title: "Screen capture", icon: "camera.viewfinder",
-                preferredFeatures: [.screenRecorder], includePage: false,
-                isAvailable: { $0 == .screenRecorder }, featureTitle: { $0.rawValue })
-            suite.expect(!SettingsSidebarSupport.screenshotRows(hiddenRows, language: language)
-                .contains { $0.id == .setting(.screenshotScrolling) },
-                         "removing Screenshot also hides its scrolling sidebar row")
-            let search = SettingsSearchSupport.scrollingScreenshotItem(language: language)
-            suite.expect(search.destination == destination && search.destination.hasValidSectionAnchor
-                    && SettingsSearchSupport.matches(query: search.title, title: search.title)
-                    && SettingsSearchSupport.route(for: search, isAvailable: { _ in false })
-                        .targetFeature == .screenshot,
-                         "scrolling screenshot search opens its own tool or its installation page")
-            suite.expect(GlobalShortcutRole.captureRoles(in:
-                GlobalShortcutRole.availableRoles(isAvailable: { $0 == .screenshot }))
-                    .contains(.screenshotScrolling)
-                    && ScreenCaptureTool.scrolling.settingsTitle(strings, language: language) == search.title,
-                         "Keyboard shortcuts includes scrolling screenshot among installed capture tools")
-            let qrSearch = SettingsSearchSupport.qrScanItem(strings)
-            suite.expect(qrSearch.destination == ScreenCaptureTool.qr.settingsDestination
-                    && qrSearch.destination.hasValidSectionAnchor
-                    && qrSearch.title == ScreenCaptureTool.qr.settingsTitle(strings, language: language)
-                    && SettingsSearchSupport.route(for: qrSearch, isAvailable: { _ in false })
-                        .targetFeature == .screenOCR,
-                         "QR scan search opens its own tool or the screen text installation page")
-            let captureSearchItems = SettingsDirectory.searchItems(strings, language: language,
-                                                                   state: state())
-            for query in ["OCR", "recognize text", "copy text", strings.ocrShowCopyConfirmationToggle] {
-                let opensCopyText = SettingsSearchSupport.groupedMatchingItems(
-                    query: query, items: captureSearchItems, isAvailable: { _ in true })
-                    .flatMap(\.suggestions)
-                    .contains { suggestion in
-                        SettingsSearchSupport.route(for: suggestion, isAvailable: { _ in true })
-                            .destination == AppFeature.screenOCR.settingsDestination
-                    }
-                suite.expect(opensCopyText,
-                             "searching \"\(query)\" opens Copy text from screen in \(language.rawValue)")
-            }
-            let hiddenConfirmation = SettingsSearchSupport.groupedMatchingItems(
-                query: strings.ocrShowCopyConfirmationToggle, items: captureSearchItems,
-                isAvailable: { $0 != .screenOCR })
-            suite.expect(hiddenConfirmation.flatMap(\.suggestions).allSatisfy {
-                $0.title != strings.ocrShowCopyConfirmationToggle
-            }, "the confirmation setting is hidden without screen OCR in \(language.rawValue)")
-        }
-        let captureRouter = SettingsRouter()
-        captureRouter.request(ScreenCaptureTool.screenshot.settingsDestination)
-        captureRouter.request(ScreenCaptureTool.scrolling.settingsDestination)
-        captureRouter.goBack()
-        suite.expect(captureRouter.destination == ScreenCaptureTool.screenshot.settingsDestination,
-                     "Back returns from scrolling screenshot to Screenshot")
-        captureRouter.goForward()
-        suite.expect(captureRouter.destination == ScreenCaptureTool.scrolling.settingsDestination,
-                     "Forward restores scrolling screenshot and its sidebar selection")
         func directory(battery: Bool) -> [SettingsSearchItem] {
             SettingsDirectory.searchItems(.enUS, language: .enUS, state: state(battery: battery))
         }
@@ -204,12 +137,11 @@ enum SettingsFeatureTests {
         let music = FeatureStrings.notchMusicExtras(.enUS)
         let notch = FeatureStrings.notch(.enUS)
         let lowBattery = NotchLowBatteryStrings.localized(.enUS)
-        let captureTools: Set<AppFeature> = [.screenshot, .screenRecorder, .screenOCR, .colorPicker]
+        let captureTools: Set<AppFeature> = [.screenRecorder, .colorPicker]
         // Each label is offered on its page with the `shownWithout` features
         // off, and hidden once `hiddenWithout` goes too or the Mac has no battery.
         let visibility: [(label: String, page: SettingsPage, shownWithout: Set<AppFeature>,
                           hiddenWithout: Set<AppFeature>?, needsBattery: Bool)] = [
-            (FeatureStrings.screenshot(.enUS).scrollingAutoScrollToggle, .screenshot, [], [.screenshot], false),
             (Strings.enUS.uninstallerWatchTrashToggle, .uninstaller, [], [.uninstaller], false),
             (music.enableLyrics, .notch, [.notchLyrics], nil, false),
             (music.enableQueue, .notch, [.notchQueue], nil, false),
@@ -631,29 +563,13 @@ enum SettingsFeatureTests {
                 && backupKeys.contains(DefaultsKey.windowLayoutShortcutPreviousDisplay)
                 && backupKeys.contains(DefaultsKey.windowLayoutShortcutMarginMaximize),
                "window layout choices travel with the settings backup")
-        suite.expect(backupKeys.contains(DefaultsKey.screenshotScrollingAutoScroll)
-                && Defaults.registeredDefaults[DefaultsKey.screenshotScrollingAutoScroll] as? Bool == false,
-               "automatic scrolling is optional and travels with the screenshot settings backup")
-        suite.expect(backupKeys.contains(DefaultsKey.screenshotFreeze)
-                && backupKeys.contains(DefaultsKey.screenshotFullScreenShortcutEnabled)
-                && backupKeys.contains(DefaultsKey.screenshotFullScreenShortcut)
-                && backupKeys.contains(DefaultsKey.screenshotShowLastRegion)
-                && backupKeys.contains(DefaultsKey.screenshotHighlightWindows)
-                && backupKeys.contains(DefaultsKey.screenshotToolOrder)
-                && backupKeys.contains(DefaultsKey.screenshotToolShortcutsEnabled)
-                && backupKeys.contains(DefaultsKey.screenshotLastCaptureShortcutEnabled)
-                && backupKeys.contains(DefaultsKey.screenshotLastCaptureShortcut)
+        suite.expect(backupKeys.contains(DefaultsKey.captureShortcutsEnabled)
+                && backupKeys.contains(DefaultsKey.captureRegionShortcut)
+                && backupKeys.contains(DefaultsKey.captureTextShortcut)
+                && backupKeys.contains(DefaultsKey.captureShutterSound)
                 && backupKeys.contains(DefaultsKey.recentCapturesShortcutEnabled)
-                && backupKeys.contains(DefaultsKey.recentCapturesShortcut)
-                && backupKeys.contains(DefaultsKey.screenshotClipboardShortcutEnabled)
-                && backupKeys.contains(DefaultsKey.screenshotClipboardShortcut)
-                && backupKeys.contains(DefaultsKey.screenshotPreviewPosition)
-                && backupKeys.contains(DefaultsKey.screenshotPreviewTakesFocus)
-                && backupKeys.contains(DefaultsKey.screenshotLoupeRememberZoom)
-                && backupKeys.contains(DefaultsKey.screenshotLoupeDefaultZoom)
-                && backupKeys.contains(DefaultsKey.screenshotLoupeSteppedZoomByDefault)
-                && backupKeys.contains(DefaultsKey.panelUtilityScreenshot),
-               "screenshot preferences travel with the settings backup")
+                && backupKeys.contains(DefaultsKey.recentCapturesShortcut),
+               "Capture preferences travel with the settings backup")
         suite.expect(!backupKeys.contains(DefaultsKey.screenshotSaveFolder),
                "the chosen screenshot save folder does not travel with the settings backup, being authority on one Mac")
         suite.expect(!backupKeys.contains(DefaultsKey.screenshotLoupeLastZoom),

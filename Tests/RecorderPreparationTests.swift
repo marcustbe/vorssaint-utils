@@ -41,15 +41,15 @@ enum RecorderPreparationTests {
         static func showCountdown(_ value: Int, for tool: ScreenCaptureTool, onCancel: @escaping () -> Void) {
             ticks.append(value)
             cancel = onCancel
-            if ScreenshotCountdownTests.QuickToolHUD.usePanel {
-                ScreenshotCountdownTests.LiveHUD.showCountdown(value, for: tool, onCancel: onCancel)
+            if RecorderCountdownFixture.usePanel {
+                RecorderCountdownFixture.LiveHUD.showCountdown(value, for: tool, onCancel: onCancel)
             }
         }
         static func show(icon: String, message: String) { messages += 1 }
         static func endCountdown(for tool: ScreenCaptureTool) {
             countdownEnds += 1
-            if ScreenshotCountdownTests.QuickToolHUD.usePanel {
-                ScreenshotCountdownTests.LiveHUD.endCountdown(for: tool)
+            if RecorderCountdownFixture.usePanel {
+                RecorderCountdownFixture.LiveHUD.endCountdown(for: tool)
             }
         }
     }
@@ -319,7 +319,7 @@ enum RecorderPreparationTests {
         reset()
         let counting = Service()
         let countdownGuide = counting.indicator!
-        let clock = ScreenshotCountdownTests.Clock.main
+        let clock = RecorderCountdownFixture.Clock.main
         counting.prepareCountdown(for: region, wantsMicrophone: false, generation: 1)
         let firstCancel = QuickToolHUD.cancel
         suite.expect(counting.countdownIsPending, "a recording that is counting down holds the countdown")
@@ -399,10 +399,7 @@ enum RecorderPreparationTests {
                      "cancelling a start that has no countdown leaves the countdown panel alone")
         RecorderWriter.replies.removeFirst()(RecorderWriter())
 
-        for order in StartOrder.allCases {
-            reset()
-            checkOverlap(order, region: region, suite: suite)
-        }
+        checkCountdownPanel(region: region, suite: suite, reset: { reset() })
     }
 
     // Exercise the delegate's real quit decision using the same inert AppKit,
@@ -467,62 +464,42 @@ enum RecorderPreparationTests {
                      "an installer waiting for exit can proceed during video delivery")
     }
 
-    private enum StartOrder: CaseIterable { case beforeRecord, duringPrompt, duringCountdown }
-
-    private static func checkOverlap(_ order: StartOrder, region: RecorderSupport.Region, suite: TestSuite) {
-        typealias Capture = ScreenshotCountdownTests
+    /// The click that cancels lands on the real button: at its center and at
+    /// the visible corner, on whichever display the pointer moved to.
+    private static func checkCountdownPanel(region: RecorderSupport.Region, suite: TestSuite, reset: () -> Void) {
+        typealias Capture = RecorderCountdownFixture
         _ = NSApplication.shared
         let clock = Capture.Clock.main
-        let screenshot = Capture.ScreenshotService.shared
-        let before = screenshot.captures
-        let recorder = Service()
         let original = Capture.screen
-        Capture.defaults.set(3, forKey: DefaultsKey.screenshotDelay)
-        Capture.QuickToolHUD.usePanel = true
+        Capture.usePanel = true
         defer {
-            _ = Capture.ScreenCaptureService.shared.cancelCountdownIfActive()
-            recorder.invalidatePendingStart()
-            Capture.QuickToolHUD.usePanel = false
-            clock.advance()
+            Capture.LiveHUD.endCountdown(for: .recording)
+            Capture.usePanel = false
             Capture.screen = original
-            Capture.defaults.removePersistentDomain(forName: Capture.suiteName)
+            clock.advance()
         }
-        Capture.ScreenshotSelectionController.isSessionOnScreen = true
-        screenshot.captureFullScreen()
-        Capture.ScreenshotSelectionController.isSessionOnScreen = false
-        suite.expect(clock.pending.isEmpty, "a full-screen press cannot interrupt an on-screen selection")
-        if order == .beforeRecord { screenshot.captureFullScreen() }
-        if order == .duringPrompt { Permissions.microphoneState = .undetermined }
-        recorder.record(region, audioOptions: RecorderSelectionAudioOptions(microphone: order == .duringPrompt))
-        if order != .beforeRecord { screenshot.captureFullScreen() }
-        if order == .duringPrompt {
-            suite.expect(recorder.isAwaitingMicrophone && Capture.LiveHUD.countdowns[.screenshot] != nil,
-                         "a pending microphone reply leaves the delayed screenshot available")
-            Permissions.microphoneState = .granted
-            Permissions.microphoneReplies.removeFirst()(true)
+        for point in [NSPoint(x: 41, y: 41), NSPoint(x: 2, y: 2)] {
+            reset()
+            let recorder = Service()
+            recorder.prepareCountdown(for: region, wantsMicrophone: false, generation: 1)
+            guard let panel = Capture.LiveHUD.countdowns[.recording]?.panel else {
+                suite.expect(false, "a delayed recording creates a countdown panel")
+                return
+            }
+            suite.expect(panel.isVisible && !panel.canBecomeKey && !panel.isKeyWindow
+                         && panel.styleMask.contains(.nonactivatingPanel)
+                         && Capture.LiveHUD.currentCountdownWindowNumbers == [panel.windowNumber],
+                         "the countdown has its own excludable panel and cannot take keyboard focus")
+            Capture.screen.origin.x -= 1600
+            clock.advance()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            suite.expect(panel.frame.midX == Capture.screen.midX && !panel.ignoresMouseEvents,
+                         "the countdown button follows the pointer's display")
+            Capture.click(point, in: panel)
+            clock.advance()
+            suite.expect(!panel.isVisible && Capture.LiveHUD.countdowns.isEmpty && !recorder.hasActiveCapture
+                         && RecorderWriter.replies.isEmpty,
+                         "a click on the countdown cancels the recording and retires the panel")
         }
-        guard let photo = Capture.LiveHUD.countdowns[.screenshot]?.panel,
-              let video = Capture.LiveHUD.countdowns[.recording]?.panel else {
-            suite.expect(false, "both pending actions have a countdown")
-            return
-        }
-        Capture.screen.origin.x -= 1600
-        clock.advance()
-        clock.advance()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-        suite.expect(photo.isVisible && video.isVisible && !photo.frame.intersects(video.frame)
-                     && photo.frame.midX == Capture.screen.midX && video.frame.midX == Capture.screen.midX
-                     && Set(Capture.LiveHUD.currentCountdownWindowNumbers) == [photo.windowNumber, video.windowNumber],
-                     "two separate buttons follow the new display and both are excluded from capture")
-        let cancelVideo = order != .beforeRecord
-        Capture.click(NSPoint(x: 41, y: 41), in: cancelVideo ? video : photo)
-        suite.expect(video.isVisible == !cancelVideo && photo.isVisible == cancelVideo,
-                     "a last-second click retires only the requested countdown")
-        clock.advance()
-        suite.expect(clock.pending.isEmpty && Capture.LiveHUD.countdowns.isEmpty
-                     && screenshot.captures == before + (cancelVideo ? 1 : 0)
-                     && RecorderWriter.replies.count == (cancelVideo ? 0 : 1),
-                     "only the uncancelled action reaches capture or writer preparation")
-        if let reply = RecorderWriter.replies.first { reply(RecorderWriter()) }
     }
 }

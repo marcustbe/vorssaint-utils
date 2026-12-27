@@ -26,11 +26,22 @@ struct QuickLauncherView: View {
     @AppStorage(DefaultsKey.clipboardHistoryLimit) private var clipboardLimit = 50
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: notchSize == nil ? 10 : 6), count: notchSize == nil ? QuickLauncherService.columns : NotchSupport.toolColumns)
+        Array(repeating: GridItem(.flexible(), spacing: notchSize == nil ? 10 : 6), count: notchSize == nil ? gridColumns : NotchSupport.toolColumns)
+    }
+
+    private var gridColumns: Int { QuickLauncherItem.gridColumns(count: launcher.visibleItems.count) }
+
+    /// The floating panel narrows with its columns so tiles keep the size
+    /// they have in the three-column grid (420 pt wide).
+    private var panelWidth: CGFloat {
+        guard launcher.activeUtility == nil, !launcher.visibleItems.isEmpty else { return 420 }
+        let tile = (420 - 32 - 20) / CGFloat(QuickLauncherService.columns)
+        let columns = CGFloat(gridColumns)
+        return 32 + columns * tile + (columns - 1) * 10
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: notchSize == nil ? 10 : 12) {
             // In the notch the island's top row holds the customize toggle,
             // and with a utility open the way back and the utility's name, so
             // the launcher's own header stays for the floating panel.
@@ -52,10 +63,12 @@ struct QuickLauncherView: View {
             if launcher.activeUtility == nil, launcher.isEditing, !launcher.hiddenItems.isEmpty {
                 hiddenTray
             }
-            if notchSize == nil { footer }
         }
-        .padding(notchSize == nil ? 16 : 0)
-        .frame(width: notchSize?.width ?? 420)
+        // The header row sits close to the top edge; the grid keeps its margins.
+        .padding(.horizontal, notchSize == nil ? 16 : 0)
+        .padding(.top, notchSize == nil ? 9 : 0)
+        .padding(.bottom, notchSize == nil ? 16 : 0)
+        .frame(width: notchSize?.width ?? panelWidth)
         .background { if notchSize == nil { HUDBackdrop(cornerRadius: 22, contrast: .high) } }
         .clipShape(RoundedRectangle(cornerRadius: notchSize == nil ? 22 : 0, style: .continuous))
         .notchBand(leading: {
@@ -128,38 +141,39 @@ struct QuickLauncherView: View {
         .frame(height: notchSize?.height ?? 470)
     }
 
+    /// One quiet row: the panel's name (or, inside a utility, the way back
+    /// and the utility's name) and a single button on the right. Esc closes.
     private var header: some View {
         VStack(spacing: 6) {
-            ZStack {
-                // The same transparent mark the menu panel shows, centered.
-                BrandMark(width: 52, tint: colorScheme == .light ? Color(white: 0.03) : .white)
-                    .frame(height: 30)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .accessibilityHidden(true)
-                HStack {
-                    if launcher.activeUtility != nil {
-                        backButton
-                    } else {
-                        closeButton
-                    }
-                    Spacer()
-                    if launcher.activeUtility != nil {
-                        closeButton
-                    } else {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                launcher.isEditing.toggle()
-                            }
-                        } label: {
-                            Image(systemName: launcher.isEditing ? "checkmark.circle.fill" : "slider.horizontal.3")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(launcher.isEditing ? Color.accentColor : Color.secondary)
-                                .frame(width: 26, height: 26)
+            HStack(spacing: 6) {
+                if let utility = launcher.activeUtility {
+                    backButton
+                    Text(title(for: utility))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(l10n.s.launcherName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+                }
+                Spacer()
+                if launcher.activeUtility != nil {
+                    closeButton
+                } else {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            launcher.isEditing.toggle()
                         }
-                        .buttonStyle(.plain)
-                        .help(l10n.s.launcherEditHint)
-                        .accessibilityLabel(l10n.s.menuSettings)
+                    } label: {
+                        Image(systemName: launcher.isEditing ? "checkmark" : "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(launcher.isEditing ? Color.accentColor : Color.secondary)
+                            .frame(width: 24, height: 24)
                     }
+                    .buttonStyle(PanelHoverButtonStyle(cornerRadius: 12))
+                    .help(l10n.s.launcherEditHint)
+                    .accessibilityLabel(l10n.s.menuSettings)
                 }
             }
             if launcher.isEditing, launcher.activeUtility == nil {
@@ -181,12 +195,12 @@ struct QuickLauncherView: View {
         Button {
             launcher.hide()
         } label: {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelHoverButtonStyle(cornerRadius: 12))
         .help(l10n.s.menuClose)
         .accessibilityLabel(l10n.s.menuClose)
     }
@@ -195,12 +209,12 @@ struct QuickLauncherView: View {
         Button {
             launcher.closeUtility()
         } label: {
-            Image(systemName: "chevron.backward.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
+            Image(systemName: "chevron.backward")
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelHoverButtonStyle(cornerRadius: 12))
         .help(l10n.s.obBack)
         .accessibilityLabel(l10n.s.obBack)
     }
@@ -267,7 +281,7 @@ struct QuickLauncherView: View {
                         .frame(width: notchSize == nil ? 46 : 32, height: notchSize == nil ? 46 : 32)
                         .overlay(
                             Image(systemName: icon(for: item))
-                                .font(.system(size: notchSize == nil ? 19 : 16, weight: .semibold))
+                                .font(.system(size: notchSize == nil ? 22 : 16, weight: .semibold))
                                 .foregroundStyle(iconColor(item))
                         )
                     if launcher.isEditing {
@@ -301,17 +315,8 @@ struct QuickLauncherView: View {
                                 .frame(width: 8, height: 8)
                                 .offset(x: 3, y: -3)
                         }
-                        // Keys 1-9 activate the first nine tiles; the badge is
-                        // the only hint that shortcut exists.
-                        if notchSize == nil, let index, index < 9 {
-                            Image(systemName: "\(index + 1).circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white, isSelected ? Color.accentColor : Color.secondary.opacity(0.8))
-                                .frame(width: notchSize == nil ? 46 : 22, height: notchSize == nil ? 46 : 22, alignment: .topLeading)
-                                .offset(x: -6, y: -6)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                        // Keys 1-9 still open the first nine tiles; the badges
+                        // that said so were dropped to keep the grid quiet.
                     }
                 }
                 Text(title(for: item))
@@ -326,15 +331,9 @@ struct QuickLauncherView: View {
             .padding(.vertical, notchSize == nil ? 9 : 4)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(notchSize != nil ? .clear : isSelected ? Color.accentColor.opacity(0.14)
-                          : isHovered ? Color.primary.opacity(0.07)
-                          : Color.primary.opacity(0.035))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(notchSize != nil ? .clear
-                                  : isSelected ? Color.accentColor.opacity(0.55) : Color.clear,
-                                  lineWidth: 1.2)
+                    .glassFill(notchSize != nil ? .clear
+                               : isSelected || isHovered ? .hover
+                               : .control.opacity(0.6))
             )
             .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
@@ -384,21 +383,6 @@ struct QuickLauncherView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 26)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "keyboard")
-                .font(.system(size: 8.5))
-                .foregroundStyle(.tertiary)
-            Text(GlobalShortcutRole.quickLauncher.savedShortcut.displayString)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                .foregroundStyle(.tertiary)
-            Spacer()
-            Text("Esc")
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                .foregroundStyle(.tertiary)
-        }
     }
 
     // MARK: - Inline options (edit mode)
@@ -502,7 +486,7 @@ struct QuickLauncherView: View {
         case .keepAwake: return l10n.s.keepAwakeTitle
         case .toggles: return FeatureStrings.quickToggles(l10n.language).pageTitle
         case .micMute: return micMute.isMuted ? l10n.s.micUnmuteName : l10n.s.micMuteName
-        case .screenOCR: return l10n.s.ocrName
+        case .screenOCR: return GlobalShortcutRole.captureText.title(l10n.s)
         case .colorPicker: return l10n.s.colorPickerName
         case .clipboard: return FeatureStrings.clipboard(l10n.language).title
         case .windowLayout: return FeatureStrings.windowLayout(l10n.language).title
@@ -512,12 +496,14 @@ struct QuickLauncherView: View {
         case .urlCleaner: return l10n.s.urlCleanerName
         case .uninstaller: return l10n.s.uninstallerName
         case .cleaner: return l10n.s.cleanerName
-        case .screenshot: return FeatureStrings.screenshot(l10n.language).pageTitle
+        case .screenshot: return GlobalShortcutRole.captureRegion.title(l10n.s)
         case .screenRecorder:
             let strings = FeatureStrings.recorder(l10n.language)
             return recorder.isRecording ? strings.stopButton : strings.pageTitle
         case .cameraPreview: return FeatureStrings.cameraPreview(l10n.language).pageTitle
         case .scratchpad: return FeatureStrings.scratchpad(l10n.language).pageTitle
+        case .screenOff: return FeatureStrings.quickToggles(l10n.language).displayOffTitle
+        case .audioDownload: return FeatureStrings.audioDownload(l10n.language).panelTitle
         }
     }
 
@@ -540,6 +526,8 @@ struct QuickLauncherView: View {
         case .screenRecorder: return recorder.isRecording ? "stop.circle" : "record.circle"
         case .cameraPreview: return "web.camera"
         case .scratchpad: return "note.text"
+        case .screenOff: return "display"
+        case .audioDownload: return "waveform.badge.plus"
         }
     }
 
@@ -560,9 +548,9 @@ struct QuickLauncherView: View {
 
     private func iconBackground(_ item: QuickLauncherItem, isSelected: Bool, isHovered: Bool) -> Color {
         if notchSize != nil { return .white.opacity(isSelected || isHovered ? 0.14 : 0.065) }
-        if isActive(item) { return Color.accentColor.opacity(0.18) }
-        if isSelected || isHovered { return Color.primary.opacity(0.1) }
-        return Color.primary.opacity(0.07)
+        // On the panel the tile is the only shape; an active tool shows in
+        // its accent glyph and green dot.
+        return .clear
     }
 }
 

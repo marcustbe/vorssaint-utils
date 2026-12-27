@@ -77,17 +77,6 @@ def main():
     row_actions = "".join(declaration(shortcut_row, prefix).replace("private func", "func", 1)
                           for prefix in ["    private func clear()", "    private func reset()",
                                          "    private func save(_ shortcut:"])
-    if row_actions.count("excluding: role,") != 1 or row_actions.count("includeInactive: includeInactiveConflicts)") != 1:
-        raise ValueError("Expected one injectable role-conflict lookup in the shortcut row")
-    row_actions = row_actions.replace(
-        "excluding: role,",
-        "excluding: role, isOn: { UserDefaults.standard.bool(forKey: $0) }, "
-        "isAvailable: { $0.isAvailable(in: UserDefaults.standard) },")
-    row_actions = row_actions.replace(
-        "includeInactive: includeInactiveConflicts)",
-        "includeInactive: includeInactiveConflicts, "
-        "radialMenuShortcuts: { [] }, "
-        "storedValue: { UserDefaults.standard.string(forKey: $0) })")
     write("ShortcutClearing.swift", "import AppKit\nimport Carbon.HIToolbox\nimport Combine\n"
           + "extension ShortcutClearingTests {\n"
           + shortcut_preferences(declaration("Sources/Vorssaint/Services/HotkeyManager.swift",
@@ -169,7 +158,7 @@ def main():
     write("RecorderPreparation.swift", "import AppKit\nimport CoreFoundation\nextension RecorderPreparationTests {\n"
           + "final class Service: Fixture {\n"
           + "".join(declaration(recorder, prefix).replace("private func", "func", 1)
-                    .replace("DispatchQueue.main.asyncAfter", "ScreenshotCountdownTests.Clock.main.asyncAfter")
+                    .replace("DispatchQueue.main.asyncAfter", "RecorderCountdownFixture.Clock.main.asyncAfter")
                     for prefix in ["    func recordAudio(", "    private func beginRecording(", "    private func pendingStartIsAuthorized(",
                                    "    private func invalidatePendingStart()", "    var hasActiveCapture:",
                                    "    func stopOrCancelActiveCapture()", "    func prepareForSelection()",
@@ -389,108 +378,6 @@ def main():
           + declaration("Sources/Vorssaint/UI/Notch/NotchView.swift", "    func title(_ language: AppLanguage)",
                         scope="extension NotchModule: PanelOrderItem {")
           + "}\n")
-    scrolling = declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotScrollingCapture.swift",
-                            "enum ScreenshotScrollingCapture {")
-    # A virtual clock must replace both sides of the sampling interval.
-    # Mixing real sleeps with a frozen clock would hang the capture loop.
-    if scrolling.count("ProcessInfo.processInfo.systemUptime") != 4 or scrolling.count("Task.sleep(nanoseconds:") != 1:
-        raise ValueError("Expected the scrolling capture clock reads and sample delay")
-    write("ScrollingCaptureLoop.swift", "import AppKit\nimport CoreGraphics\n"
-          + "extension ScreenshotScrollingCaptureTests {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotAutomaticScroller.swift",
-                        "final class ScreenshotAutomaticScroller:").replace("event.post(tap:", "Desktop.record(event, tap:")
-          + scrolling.replace("    private static func stitch(", "    static func stitch(")
-          .replace("ProcessInfo.processInfo.systemUptime", "source.clock.now")
-          .replace("Task.sleep(nanoseconds:", "source.clock.sleep(nanoseconds:")
-          + "}\n")
-    write("ClipboardHistoryImageEditor.swift", "import AppKit\nimport UniformTypeIdentifiers\n"
-          + "extension ClipboardHistoryImageEditorTests {\nfinal class Host: Fixture {\n"
-          + declaration("Sources/Vorssaint/Services/Clipboard/ClipboardHistoryService.swift",
-                        "    func editImage(")
-          + "}\n}\nextension ClipboardHistoryImageEditorTests.ScreenshotService {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    static func imageCapture(")
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    static func clipboardImage(")
-          + "}\n")
-    write("ScreenshotImageImportFlow.swift", "import AppKit\nextension ScreenshotImageImportTests.Flow {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    private enum ImageImportSource:").replace("private enum", "enum", 1)
-          + "final class Host: State {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    private func importImage(").replace("private func importImage", "func importImage", 1)
-          + "}\n}\n")
-    editor = "Sources/Vorssaint/Services/QuickTools/ScreenshotEditorController.swift"
-    write("ScreenshotImageFileOutput.swift", "import AppKit\nextension ScreenshotImageFileTests.Service {\n"
-          + "".join(declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift", prefix)
-                    for prefix in ["    static func dragItemProvider(", "    static func temporaryExportFile(",
-                                   "    static func saveDestination(",
-                                   "    private static func fileName("])
-          + "}\n")
-    write("ScreenshotClipboard.swift", "import AppKit\nextension ScreenshotClipboardTests {\n"
-          + "final class Editor: State {\n"
-          + "".join(declaration(editor, prefix).replace(
-              "ScreenshotSupport.copiedFilesDirectory()", "ScreenshotClipboardTests.copyDirectory")
-              for prefix in [
-              "    func copyToClipboard()", "    static func copyImage(", "    static func copyFile(",
-              "    struct ClipboardPayload:",
-              "    static func clipboardPayload(from export: ScreenshotRenderer.Export) ->",
-              "    static func clipboardPayload(from export: ScreenshotRenderer.Export,",
-              "    static func copyClipboardPayload("])
-          + "}\n}\n")
-    write("RecentCaptureCopy.swift", "import AppKit\nimport CryptoKit\nimport ImageIO\nextension ScreenshotClipboardTests {\n"
-          + "enum ScreenshotSelectionController {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotSelectionController.swift",
-                        "    struct Capture {")
-          + "}\nenum CaptureRenderer {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    static func flatten(")
-          + "}\nfinal class History: HistoryState {\n"
-          + "private var pendingCopy: CopyRequest?\nvar isCopying: Bool { pendingCopy != nil }\n"
-          + "var staged: URL? { pendingCopy?.output?.file }\n"
-          + "".join(declaration(recent_captures, prefix).replace(
-              "ScreenshotSupport.copiedFilesDirectory()", "ScreenshotClipboardTests.copyDirectory")
-              for prefix in [
-                  "    func showHistoryWindow()", "    func prepareForCopy()",
-                  "    private final class CopyRequest {",
-                  "    private final class CopyOutput {", "    func copy(", "    private func publishCopy(",
-                  "    private func finishCopy(", "    private func loadScreenshot(",
-                  "    private static func isSafeName(", "    func recordScreenshot(",
-                  "    private static func thumbnail(", "    private func prepend(",
-                  "    private func publish()", "    private func cappedIDs(", "    func clear()",
-                  "    func remove(", "    func reload()", "    private func pruneMissingEntries()",
-                  "    private func entryExists("])
-          + "}\n}\n")
-    write("ScreenshotCanvasModel.swift",
-          "import AppKit\nextension ScreenshotCanvasModelTests {\nfinal class Host: Fixture {\n"
-          + declaration(editor, "    @Published var editingTextID:").replace("@Published ", "", 1)
-          + "".join(declaration(editor, prefix) for prefix in [
-              "    func pasteImage(", "    func commitCanvasExpansion(",
-              "    private var trimmedEditingText:", "    var hasPendingTextChanges:", "    func commitText(",
-              "    func markExported()", "    private func recordCleanState()", "    private func refreshDirtyState()",
-              "    private func registerUndo(", "    private func trimHistory(",
-              "    func applyCrop()", "    func undo()", "    func redo()",
-              "    private func restore(", "    var canUndo:", "    var canRedo:",
-              "    func cancelCanvasExpansion()", "    func leaveCanvasExpansion()", "    func hitTest(",
-              "    func beginDrag(", "    func continueDrag(", "    func endDrag(",
-              "    private func finishDrawing(", "    private func updateDraft(",
-              "    func selectedAnnotationOwns(", "    private func selectExistingAnnotation(",
-              "    private func beginSelectDrag(", "    private func finishSelectDrag(",
-              "    private func syncControls(", "    func wordIndex("])
-          + declaration(editor, "    private func continueSelectDrag(").replace("private func", "func", 1)
-          + "}\n}\nextension ScreenshotCanvasModelTests.CloseController {\n"
-          + declaration(editor, "    func windowShouldClose(")
-          + "}\n")
-    write("ScreenshotEditorPaste.swift",
-          "import AppKit\nextension ScreenshotCanvasModelTests.Paste {\nfinal class Host: Fixture {\n"
-          + declaration(editor, "    private func pasteImageFromClipboard()").replace("private func", "func", 1)
-          + "}\n}\n")
-    expansion_preview = "Sources/Vorssaint/UI/Screenshot/ScreenshotCanvasExpansionPreview.swift"
-    write("ScreenshotExpansionPreviewChrome.swift", "import SwiftUI\n"
-          + "extension ScreenshotCanvasSupportTests {\nenum ExpansionPreview {\n"
-          + declaration(expansion_preview, "    struct Layout {")
-          + declaration(expansion_preview, "    static func cardHole(")
-          + "}\n}\n")
     panel = "Sources/Vorssaint/App/AppDelegate.swift"
     write("UpdateIntroFlow.swift", "import AppKit\nimport Foundation\n"
           + "extension UpdateIntroFlowTests {\nfinal class Host: Fixture {\n"
@@ -1880,7 +1767,8 @@ def main():
                                      "    private var availableQuickToggles:").replace("private var", "var", 1)
           + "}\n}\n")
     write("OverlayPanelDeclaration.swift", "import AppKit\n"
-          + declaration("Sources/Vorssaint/UI/OverlayPanel.swift", "class OverlayPanel:"))
+          + declaration("Sources/Vorssaint/UI/OverlayPanel.swift", "class OverlayPanel:")
+          + declaration("Sources/Vorssaint/UI/OverlayPanel.swift", "class PinnedOverlayPanel:"))
     shelf = "Sources/Vorssaint/Services/Shelf/ShelfService.swift"
     shelf_tiles = "Sources/Vorssaint/UI/Shelf/ShelfTilesView.swift"
     write("ShelfDragCompletion.swift", "import AppKit\n\nextension ShelfDragCompletionContract {\n"
@@ -2027,6 +1915,8 @@ def main():
           + "}\n"
           + declaration("Sources/Vorssaint/UI/Notch/NotchCalendarView.swift", "extension NotchCalendarColor {")
           + declaration("Sources/Vorssaint/UI/PlainTextLineMover.swift", "enum PlainTextLineMover")
+          + declaration("Sources/Vorssaint/UI/SlashCommandMenu.swift", "struct SlashCommand:")
+          + declaration("Sources/Vorssaint/UI/SlashCommandMenu.swift", "final class SlashCommandMenu")
           + "extension NotchCompactTests.ScratchpadService {\n"
           + declaration(scratchpad_service, "    func clear(")
           + declaration(scratchpad_service, "    func toggleTask(")
@@ -2175,9 +2065,6 @@ def main():
           + "}\n}\n")
     write("NotchClickElsewhere.swift", "import AppKit\nextension NotchClickElsewhereTests {\nfinal class Service: State {\n"
           + declaration(notch, "    private func clickedElsewhere(").replace("    private ", "    ", 1)
-          + "}\nfinal class Preview: PreviewState {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotQuickPreviewController.swift",
-                        "    private func dismissForClickElsewhere(").replace("    private ", "    ", 1)
           + "}\n}\n")
     write("NotchScreenRefresh.swift", "import Foundation\n\nextension NotchScreenRefreshContract {\nfinal class Service: State {\n"
           + declaration(notch, "    private func schedulePreferenceSync()").replace("private func", "func", 1)
@@ -2552,11 +2439,11 @@ def main():
           + "@ObservedObject var budget: PanelBudget\n@State private var navigableContentHeight: CGFloat = 0\n"
           + "let navigableChromeHeight: CGFloat = 180\nlet estimatedNavigableContentHeight: CGFloat = 500\n"
           + "var maxHeight: CGFloat { budget.height + navigableChromeHeight }\n"
-          + "var body: some View {\nOverlayScrollView(measuredHeight: $navigableContentHeight) {\n"
+          + "var body: some View {\nOverlayScrollView(measuredHeight: $navigableContentHeight, maxHeight: scrollHeightLimit) {\n"
           + "VStack(spacing: 8) {\nColor.clear.frame(height: 24)\n"
           + "Workspace(fixture: fixture, onContentHeightChange: nil, scrollsContent: false)\n"
-          + "}.frame(width: 308)\n}.frame(width: 308, height: navigableScrollHeight)\n}\n"
-          + declaration(menu_panel, "    private var navigableScrollHeight:")
+          + "}.frame(width: 308)\n}.frame(width: 308)\n}\n"
+          + declaration(menu_panel, "    private var scrollHeightLimit:")
           + "}\nstruct Input: View {\nlet acceptsDirectDrops: Bool\nvar fixture = DropFixture()\n@State var isDropTargeted = false\n"
           + "var inputSelector: some View { Color.clear.frame(width: 300, height: 70) }\n"
           + "var workspace: DropFixture { fixture }\nvar media: DropFixture { fixture }\n"
@@ -2781,110 +2668,11 @@ def main():
                     for prefix in ["    enum Mode:", "    static func isRequested("])
           + "}\n}\n")
 
-    preview = "Sources/Vorssaint/Services/QuickTools/ScreenshotQuickPreviewController.swift"
-    screen_text = "Sources/Vorssaint/Services/QuickTools/ScreenTextService.swift"
-    write("ScreenshotOCRControl.swift", "import AppKit\nimport SwiftUI\n"
-          + "extension ScreenshotOCRControlTests {\n"
-          + declaration(preview, "final class ScreenshotQuickPreviewModel:")
-          + declaration(preview, "private struct ScreenshotQuickPreviewView:").replace("private struct", "struct", 1)
-          + declaration(preview, "private struct ScreenshotPreviewActionStyle:").replace("private struct", "struct", 1)
-          + declaration("Sources/Vorssaint/UI/Notch/NotchComponents.swift", "struct NotchButtonStyle:")
-          + "enum ScreenshotQuickPreviewController {\n"
-          + declaration(preview, "    enum Action {")
-          + declaration(preview, "    fileprivate static func size(").replace("fileprivate", "", 1)
-          + "}\n}\nextension View {\n"
-          + declaration("Sources/Vorssaint/UI/Screenshot/ScreenshotEditorView.swift", "    func screenshotSafeHelp(")
-              .replace("    func", "    @ViewBuilder\n    func", 1)
-          + "}\n")
-    write("ScreenTextCompletion.swift", "import Foundation\n"
-          + "extension ScreenTextCompletionTests {\nfinal class ScreenTextService: State {\n"
-          + "".join(declaration(screen_text, prefix).replace("private func", "func", 1)
-                    for prefix in ["    func copyText(", "    func receiveUnifiedCapture(",
-                                   "    func receiveDedicatedTextCapture(",
-                                   "    static func copyRecognizedText(",
-                                   "    func receiveQRCapture(",
-                                   "    private func recognize(", "    private func recognizeQR(",
-                                   "    func syncWithPreferences()",
-                                   "    func suspend()", "    private func cancelSession()",
-                                   "    enum Outcome:"])
-          + declaration(screen_text, "    static func copyAndConfirm(")
-              .replace("    static func", "    @discardableResult\n    static func", 1)
-          + "}\nfinal class QRResultController: ResultPanelState {\nstatic let shared = QRResultController()\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/QRResultController.swift", "    private func copy(")
-              .replace("private func", "func", 1)
-          + "}\nfinal class Editor: EditorState {\n"
-          + declaration(editor, "    func copySelectedText()")
-          + "}\nfinal class ClipboardPreview: ClipboardPreviewState {\n"
-          + declaration("Sources/Vorssaint/UI/MenuPanel/ClipboardEntryPreviewSidebar.swift", "    private func finishCopyText(")
-              .replace("private func", "func", 1)
-          + "}\n}\n")
-    write("ScreenshotShareCompletion.swift", "import Foundation\n"
-          + "extension ScreenshotShareCompletionTests {\nfinal class Controller: State {\n"
-          + "".join(declaration(preview, prefix).replace("private func", "func", 1)
-                    for prefix in ["    func shareLink()", "    private func performShare(",
-                                   "    private func copySharedLink()", "    private func scheduleAutoDismiss(",
-                                   "    private func copyText()"])
-          + "}\nfinal class Editor: EditorState {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotEditorController.swift",
-                        "    func share(duration:")
-          + "}\n@MainActor final class CreationGate: CreationState {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotShareService.swift",
-                        "    func createLink(pngData:")
-          + "}\n}\n")
-    screenshot_service = "Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift"
-    write("ScreenshotAutoCopy.swift", "import Foundation\nextension ScreenshotAutoCopyTests {\n"
-          + "@MainActor final class Service: State {\n"
-          + "".join(declaration(screenshot_service, prefix).replace("private func", "func", 1)
-                    for prefix in ["    private func cancelPendingAutoCopy()",
-                                   "    private func autoCopy("])
-          + "}\n}\n")
-    write("ScreenshotShortcutCompletion.swift", "import Foundation\n"
-          + "extension ScreenshotShareCompletionTests {\n@MainActor final class Uploader: UploadState {\n"
-          + "".join(declaration(screenshot_service, prefix).replace("private func", "func", 1)
-                    .replace("uploadShortcutEnabled()", "uploadShortcutEnabled(in: defaults)")
-                    .replace("retainsLatestCapture()", "retainsLatestCapture(in: defaults)")
-                    for prefix in ["    private func uploadLastCapture()", "    private func copyUploadedLink(",
-                                   "    func openEditor(with", "    func editorDidClose(",
-                                   "    private func invalidateLatestCaptureUploads()",
-                                   "    private func beginLatestCapture(", "    private func discardLatestCapture(",
-                                   "    private func withholdLatestCapture()", "    private func syncLatestCapture(",
-                                   "    func afterAutoCopy("])
-          + "}\n}\n")
-    write("ScreenshotAutoShelf.swift", "import Foundation\n"
-          + "extension ScreenshotAutoShelfTests {\n@MainActor final class Service: State {\n"
-          + "".join(declaration(screenshot_service, prefix).replace("private func", "func", 1)
-                    for prefix in ["    private func autoShelve(", "    private func unshelve(",
-                                   "    private func editFromPreview(",
-                                   "    private func cancelAutoShelf()"])
-          + "}\n}\n")
-    write("ScreenshotPreviewHover.swift", "import Foundation\n"
-          + "extension ScreenshotPreviewHoverTests {\nfinal class Controller: State {\n"
-          + "".join(declaration(preview, prefix).replace("private func", "func", 1)
-                    for prefix in ["    private func hoverChanged(", "    private func scheduleAutoDismiss(",
-                                   "    private func perform(", "    static func disabledActions("])
-          + "}\nstruct Preview {\nlet embedded: Bool\nlet hoverChanged: (Bool) -> Void\n"
-          + declaration(preview, "    private func previewHoverChanged(").replace("private func", "func", 1)
-          + "}\n}\n")
-    editor = "Sources/Vorssaint/Services/QuickTools/ScreenshotEditorController.swift"
-    editor_view = "Sources/Vorssaint/UI/Screenshot/ScreenshotEditorView.swift"
-    write("ScreenshotSpotlightEditing.swift", "import CoreGraphics\nimport Foundation\nimport SwiftUI\n"
-          + "extension ScreenshotSpotlightEditingTests {\nfinal class Model: State {\n"
-          + declaration(editor, "    @Published var spotlightDimStrength: CGFloat {")
-          .replace("@Published var", "override var", 1)
-          + "".join(declaration(editor, prefix).replace("private func", "func", 1)
-                    for prefix in ["    func beginDrag(at point:", "    func selectedAnnotationOwns(",
-                                   "    func hitTest(", "    private func refreshDirtyState()"])
-          + "}\nstruct Bar {\nlet model: Model\n"
-          + "".join(declaration(editor_view, prefix).replace("private var", "var", 1)
-                    for prefix in ["    private var showsColorControls:",
-                                   "    private var showsSpotlightControls:",
-                                   "    private var spotlightDimValue:"])
-          + declaration(editor_view, "    private func updateHoverCursor(").replace("private func", "func", 1)
-          + "}\n}\n")
-    capture_service = "Sources/Vorssaint/Services/QuickTools/ScreenCaptureService.swift"
+    selection = "Sources/Vorssaint/Services/QuickTools/ScreenshotSelectionController.swift"
     hud = "Sources/Vorssaint/Services/QuickTools/QuickToolHUD.swift"
-    # Run the real button and panel on a simulated offscreen display.
-    write("CountdownHUD.swift", "import AppKit\nimport SwiftUI\nextension ScreenshotCountdownTests {\n"
+    # Run the real recording countdown button and panel on a simulated
+    # offscreen display.
+    write("CountdownHUD.swift", "import AppKit\nimport SwiftUI\nextension RecorderCountdownFixture {\n"
           + "enum LiveHUD {\nstatic var countdowns: [ScreenCaptureTool: CountdownHUD] = [:]\n"
           + "".join(declaration(hud, prefix) for prefix in [
               "    static var currentCountdownWindowNumbers:", "    static func showCountdown(",
@@ -2893,30 +2681,13 @@ def main():
           + "}\n"
           + declaration(hud, "private final class CountdownHUD:")
             .replace("private final class CountdownHUD:", "final class CountdownHUD:")
-            .replace("NSScreen.pointerVisibleFrame", "ScreenshotCountdownTests.screen")
+            .replace("NSScreen.pointerVisibleFrame", "RecorderCountdownFixture.screen")
           + declaration(hud, "private struct CountdownHUDView:")
           + declaration(hud, "private struct QuickToolCountdownView:")
           + declaration(hud, "private final class FirstMouseHostingView:")
           + "}\n")
-
-    def countdown_method(path, prefix):
-        return (declaration(path, prefix)
-                .replace("UserDefaults.standard", "ScreenshotCountdownTests.defaults")
-                .replace("fromShortcut: fromShortcut)", "fromShortcut: fromShortcut, defaults: ScreenshotCountdownTests.defaults)")
-                .replace("ScreenCaptureTool.available()", "ScreenCaptureTool.available(isAvailable: { _ in true })")
-                .replace("DispatchQueue.main.asyncAfter", "Clock.main.asyncAfter"))
-
-    write("ScreenshotCountdown.swift", "import Foundation\nextension ScreenshotCountdownTests {\n"
-          + "final class ScreenCaptureService: ChooserState {\nstatic let shared = ScreenCaptureService()\n"
-          + "".join(countdown_method(capture_service, prefix) for prefix in [
-              "    func capture(initial preferred:", "    func performAfterDelay(",
-              "    private func tickCountdown(", "    func cancelCountdownIfActive()"])
-          + "}\nfinal class ScreenshotService: ScreenshotState {\nstatic let shared = ScreenshotService()\n"
-          + countdown_method(screenshot_service, "    func captureScrolling()")
-          + countdown_method(screenshot_service, "    func captureFullScreen()") + "}\n}\n")
     refresh_methods = [
         "    private func screenCaptureToolDidChange()",
-        "    private func toggleScrollingCapture()",
         "    private func adoptCapturePolicy(",
         "    private func applySource(",
         "    private func loadLiveLoupeImages()",
@@ -2928,15 +2699,12 @@ def main():
         "    private func repeatLastRegion()",
         "    fileprivate func confirmWindow(",
         "    fileprivate func confirmRegion(",
-        "    private func finishFrozenCrop(",
         "    fileprivate func confirmColor(",
     ]
     write("ScreenshotSelectionRefresh.swift", "import Foundation\nimport AppKit\nimport SwiftUI\n"
           + "extension ScreenshotSelectionRefreshContract.Chooser {\n"
           + declaration(selection, "    fileprivate func setSelectionInProgress(").replace("fileprivate func", "func", 1)
-          + declaration(selection, "    private var activeMode:").replace("private var", "var", 1)
           + declaration(selection, "    fileprivate var acceptsCaptureInput:").replace("fileprivate var", "var", 1)
-          + declaration(selection, "    fileprivate var offersScrollingCapture:").replace("fileprivate var", "var", 1)
           + declaration(selection, "    fileprivate var offersFullScreenCapture:").replace("fileprivate var", "var", 1)
           + declaration(selection, "    fileprivate var acceptsWindowClick:").replace("fileprivate var", "var", 1)
           + declaration(selection, "    func placeFullScreenControlBelowNotch(")
@@ -2967,12 +2735,6 @@ def main():
           + "var showingSections = false\nvar showingCommandBar = false\nvar selectedMetric: Int?\nvar captureControls: Int?\n"
           + "var captureID: UUID?\nvar captureContent: Bool? = true\n"
           + declaration("Sources/Vorssaint/Services/Notch/NotchService.swift", "    func isCaptureVisible(")
-          + "}\nfinal class Preview {\n"
-          + declaration(preview, "    enum Action {")
-          + "var keyMonitor: Any?\nvar closed = false\nvar shownInNotch = true\nlet presentationID = UUID()\n"
-          + "var actions: [Action] = []\nfunc perform(_ action: Action) { actions.append(action) }\n"
-          + "func close() { closed = true }\nfunc attach(_ panel: NSPanel) { installKeyMonitor(for: panel) }\n"
-          + declaration(preview, "    private func installKeyMonitor(for panel:")
           + "}\nfinal class Selection {\n"
           + "final class Options { var controlsInNotch = true; var hasFocusedControl = false }\n"
           + "enum Outcome { case cancelled }\nvar screenCaptureOptions: Options? = Options()\n"
@@ -3541,9 +3303,6 @@ def main():
           + "extension PointerDisplayLookupContract.Screen {\n"
           + declaration(screens, "    static var withMouse:")
           + declaration(screens, "    static var withMenuBar:")
-          + "}\nextension PointerDisplayLookupContract.Capturer {\n"
-          + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotService.swift",
-                        "    private func beginFullScreenCapture()").replace("private func", "func", 1)
           + "}\nextension PointerDisplayLookupContract.Bridge {\n"
           + declaration(bridge, "    struct Topology {")
           + declaration(bridge, "    static func visibleSpace(near")

@@ -30,6 +30,7 @@ struct MetricsTests {
             ("clipboard", {
                 ClipboardFeatureTests.run(suite)
                 PastePlainTests.run(suite)
+                FinderCopyPathTests.run(suite)
                 ThumbnailCacheTests.run(suite)
             }),
             ("pointer-input", {
@@ -106,25 +107,11 @@ struct MetricsTests {
             }),
             ("repository", { RepositoryFeatureTests.run(suite) }),
             ("screenshots", {
-                ScreenshotClipboardTests.run(suite)
-                ScreenshotAutoCopyTests.run(suite)
-                ScreenshotCanvasSupportTests.run(suite)
-                ScreenshotImageLayerTests.run(suite)
-                ScreenshotImageImportTests.run(suite)
-                ScreenshotImageFileTests.run(suite)
-                ScreenshotCanvasModelTests.run(suite)
-                ScreenTextCompletionTests.run(suite)
-                ScreenshotOCRControlTests.run(suite)
-                ScreenshotPreviewHoverTests.run(suite)
-                ScreenshotWatermarkTests.run(suite)
                 ScreenshotFeatureTests.run(suite)
                 RecentCapturePanelTests.run(suite)
-                ScreenshotSpotlightEditingTests.run(suite)
-                ScreenshotShareCompletionTests.run(suite)
-                ScreenshotAutoShelfTests.run(suite)
-                ScreenshotScrollingCaptureTests.run(suite)
                 ScreenshotAttachedCaptureTests.run(suite)
                 ScreenCaptureToolPickerTests.run(suite)
+                CaptureTests.run(suite)
             }),
             ("recorder", {
                 RecorderGIFWriterTests.run(suite)
@@ -195,12 +182,11 @@ struct MetricsTests {
             ("software-dimming", { SoftwareDimmingRouteTests.run { suite.expect($0, $1) } }),
             ("capture", {
                 ScreenshotSelectionRefreshContract.run(suite)
-                ScreenshotCountdownTests.run(suite)
             }),
             ("keyboard", {
                 KeyboardFeatureTests.run(suite)
                 AssistiveKeyboardTests.run(suite)
-                ScreenshotToolShortcutTests.run(suite)
+                GlobeKeyTests.run(suite)
             }),
             ("storage", {
                 RecentCaptureStoreTests.run(suite)
@@ -214,7 +200,11 @@ struct MetricsTests {
                 QuitProtectionRoutingContract.QuitProtectionService.routingChecks(suite)
                 QuitProtectionRoutingContract.QuitProtectionService.tapRecoveryChecks(suite)
             }),
-            ("scratchpad", { ScratchpadMarkTests.run { suite.expect($0, $1) } }),
+            ("scratchpad", {
+                ScratchpadMarkTests.run { suite.expect($0, $1) }
+                ScratchpadRecoveryTests.run { suite.expect($0, $1) }
+                ScratchpadSyncTests.run { suite.expect($0, $1) }
+            }),
             ("recording", {
                 RecorderPreparationTests.run(suite)
                 RecorderSampleTimingTests.run(suite)
@@ -283,7 +273,11 @@ struct MetricsTests {
                 WallpaperContract.run(suite)
                 WallpaperThumbnailTests.run(suite)
             }),
+            ("panel-glass", { PanelGlassFillContract.run(suite) }),
             ("emoji", { CommandBarEmojiContract.run(suite) }),
+            ("emoji-picker", { EmojiPickerTests.run(suite) }),
+            ("teleprompter", { TeleprompterTests.run(suite) }),
+            ("terminal", { TerminalTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

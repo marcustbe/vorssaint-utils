@@ -20,6 +20,19 @@ enum OverlayPanelTests {
                          "a floating overlay stays an accessible window for assistive technology")
         }
 
+        // The clipboard list and the screenshots menu ignore window snapping
+        // (Rectangle, Raycast): their frame can't be set through Accessibility.
+        let pinned = PinnedOverlayPanel(contentRect: CGRect(x: 100, y: 100, width: 300, height: 200),
+                                        styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+                                        backing: .buffered, defer: true)
+        let pinnedFrame = pinned.frame
+        pinned.setAccessibilityFrame(CGRect(x: 0, y: 0, width: 900, height: 900))
+        suite.expect(pinned.frame == pinnedFrame
+                     && !pinned.accessibilityIsAttributeSettable(.position)
+                     && !pinned.accessibilityIsAttributeSettable(.size)
+                     && !pinned.isAccessibilitySelectorAllowed(Selector(("setAccessibilityPosition:"))),
+                     "a pinned overlay refuses to be moved or resized by window managers")
+
         // HUDs, previews, pickers and the menu's positioning helper: none is a
         // document window, and each floats over other apps' windows.
         let surfaces = [
@@ -32,12 +45,10 @@ enum OverlayPanelTests {
             "Sources/Vorssaint/Services/QuickTools/CameraPreviewService.swift",
             "Sources/Vorssaint/Services/QuickTools/RecentCaptureService.swift",
             "Sources/Vorssaint/Services/QuickTools/ScreenshotSelectionController.swift",
-            "Sources/Vorssaint/Services/QuickTools/ScreenshotQuickPreviewController.swift",
-            "Sources/Vorssaint/Services/QuickTools/ScreenshotPinController.swift",
-            "Sources/Vorssaint/Services/QuickTools/QRResultController.swift",
             "Sources/Vorssaint/Services/QuickTools/ScratchpadService.swift",
             "Sources/Vorssaint/Services/Snippets/SnippetLibraryService.swift",
             "Sources/Vorssaint/Services/Clipboard/ClipboardHistoryService.swift",
+            "Sources/Vorssaint/Services/Capture/ScreenshotsPanel.swift",
             "Sources/Vorssaint/Services/CommandBar/CommandBarService.swift",
             "Sources/Vorssaint/Services/Switcher/AppSwitcher.swift",
             "Sources/Vorssaint/Services/RadialMenu/RadialMenuService.swift",
@@ -52,7 +63,7 @@ enum OverlayPanelTests {
         ]
         for path in surfaces {
             let source = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-            suite.expect(source.range(of: #"\bOverlayPanel\(contentRect|:\s*OverlayPanel\b"#,
+            suite.expect(source.range(of: #"\b(Pinned)?OverlayPanel\(contentRect|:\s*(Pinned)?OverlayPanel\b"#,
                                       options: .regularExpression) != nil
                          && !source.contains("NSPanel(contentRect")
                          && source.range(of: #"class \w+:\s*NSPanel\b"#, options: .regularExpression) == nil,

@@ -42,7 +42,7 @@ struct ClipboardThumbnailImage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.06))
+                    .glassFill(.primary(0.06))
                     .aspectRatio(aspectRatio ?? 1, contentMode: contentMode)
                     .overlay {
                         if failed {

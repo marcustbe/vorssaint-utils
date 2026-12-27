@@ -124,10 +124,8 @@ enum ScreenshotSelectionRefreshContract {
         /// The scale a window capture reports, like a composite recaptured
         /// on a 2x display; `nil` echoes the scale asked for.
         static var windowCaptureScale: CGFloat?
-        static var windowRequest: (id: CGWindowID, composited: Bool)?
-        static func captureWindow(_ id: CGWindowID, scale: CGFloat, preferComposited: Bool) async -> (image: CGImage, scale: CGFloat)? {
-            windowRequest = (id, preferComposited)
-            return (CGImage(excluded: []), windowCaptureScale ?? scale)
+        static func captureWindow(_ id: CGWindowID, scale: CGFloat) async -> (image: CGImage, scale: CGFloat)? {
+            (CGImage(excluded: []), windowCaptureScale ?? scale)
         }
         static func complete(_ index: Int, displays: [CGDirectDisplayID]) {
             let request = requests[index]
@@ -156,16 +154,14 @@ enum ScreenshotSelectionRefreshContract {
                 RecorderSupport.Region), color(NSColor), failed, cancelled
         }
         var activeTool: ScreenCaptureTool?
-        let baseMode = Mode.image
+        var activeMode: Mode {
+            activeTool == .recording ? .geometry : activeTool == .color ? .color : .image
+        }
         var isPickingColor: Bool { activeMode == .color }
         final class Options {
             var offersRepeatLastRegion = false
             var onSelectionProgressChange: ((Bool) -> Void)?
-            var availableTools = ScreenCaptureTool.allCases
-            var onSelect: ((ScreenCaptureTool) -> Void)?
-            func select(_ tool: ScreenCaptureTool) { onSelect?(tool) }
         }
-        let supportsScrollingCapture = true
         var screenCaptureOptions: Options? = Options()
         var capturePolicy: ScreenshotSupport.UnifiedCapturePolicy
         var freeze: Bool
@@ -185,7 +181,6 @@ enum ScreenshotSelectionRefreshContract {
         }
         init(_ tool: ScreenCaptureTool) {
             activeTool = tool
-            scrollingCaptureEnabled = tool == .scrolling
             let d = ReviewDefaults.current
             let p = ScreenshotSupport.unifiedCapturePolicy(
                 for: tool, screenshotFreeze: d.bool(forKey: "freeze"),
@@ -202,7 +197,6 @@ enum ScreenshotSelectionRefreshContract {
                 panel.overlayView.panel = panel
                 panel.overlayView.windows = panel.windows
             }
-            screenCaptureOptions?.onSelect = { [weak self] tool in self?.select(tool) }
         }
         func select(_ tool: ScreenCaptureTool) {
             activeTool = tool
@@ -219,8 +213,6 @@ enum ScreenshotSelectionRefreshContract {
         func region(fromView: CGRect, on: ScreenshotOverlayPanel, windowID: CGWindowID?)
             -> RecorderSupport.Region
         { .init(windowID: windowID, viewRect: fromView) }
-        var panelsRetired = false
-        func retirePanels() { panelsRetired = true }
         func finish(_ outcome: Outcome) {
             self.outcome = outcome
             finished = true
@@ -256,50 +248,6 @@ enum ScreenshotSelectionRefreshContract {
         ScreenshotCaptureEngine.requests = []
         let previousRegion = Chooser.lastRegion
         defer { Chooser.lastRegion = previousRegion }
-        let scrollTool = Chooser(.scrolling)
-        expect(scrollTool.activeMode == .geometry && !scrollTool.freeze
-               && scrollTool.scrollingCaptureEnabled && scrollTool.acceptsWindowClick,
-               "the fifth tool accepts the existing live window and region selection paths")
-        let scrollRect = CGRect(x: 5, y: 10, width: 60, height: 70)
-        scrollTool.confirmRegion(scrollRect, on: scrollTool.panels[0])
-        if case .scrollingRegion(let region) = scrollTool.outcome {
-            expect(region.viewRect == scrollRect && region.windowID == nil,
-                   "scrolling geometry reaches the stitcher with the selected area")
-        } else { expect(false, "scrolling selection routes to stitching rather than recording") }
-        let clicked = Chooser(.scrolling)
-        clicked.confirmWindow(31, frame: scrollRect, on: clicked.panels[0])
-        if case .scrollingRegion(let region) = clicked.outcome {
-            expect(region.windowID == 31 && region.viewRect == scrollRect,
-                   "clicking a window keeps its identity for automatic scrolling")
-        } else { expect(false, "a scrolling window click reaches the stitcher") }
-        let whole = Chooser(.scrolling)
-        whole.confirmSelectionWithKeyboard()
-        if case .scrollingRegion(let region) = whole.outcome {
-            expect(region.windowID == nil && region.viewRect.size == whole.panels[0].screenFrame.size,
-                   "Enter selects a scrolling region covering the display")
-        } else { expect(false, "Enter in the fifth tool reaches the stitcher") }
-        let restricted = Chooser(.screenshot)
-        restricted.screenCaptureOptions?.availableTools = [.screenshot]
-        restricted.toggleScrollingCapture()
-        expect(restricted.scrollingCaptureEnabled && restricted.activeTool == .screenshot
-               && !restricted.acceptsWindowClick, "S still enables region scrolling over a recording")
-        restricted.toggleScrollingCapture()
-        expect(!restricted.scrollingCaptureEnabled && restricted.acceptsWindowClick,
-               "S restores the ordinary screenshot while the recording continues")
-        let changing = Chooser(.screenshot)
-        changing.toggleScrollingCapture()
-        expect(changing.scrollingCaptureEnabled && !changing.freeze,
-               "switching to scrolling clears the frozen screenshot source")
-        changing.toggleScrollingCapture()
-        await drain()
-        // Finish the screenshot source refresh before leaving this fixture.
-        for index in ScreenshotCaptureEngine.requests.indices {
-            ScreenshotCaptureEngine.complete(index, displays: [1, 2])
-        }
-        await drain()
-        ScreenshotCaptureEngine.requests = []
-        expect(!changing.scrollingCaptureEnabled && changing.freeze,
-               "switching back restores ordinary screenshot selection")
         let color = Chooser(.color)
         color.confirmSelectionWithKeyboard()
         if case .color(let picked) = color.outcome {
@@ -321,7 +269,7 @@ enum ScreenshotSelectionRefreshContract {
             c.confirmSelectionWithKeyboard()
             expect(c.outcome == nil, "keyboard color confirmation is ignored during \(blocked)")
         }
-        for tool in [ScreenCaptureTool.screenshot, .text, .recording] {
+        for tool in [ScreenCaptureTool.recording] {
             let c = Chooser(tool)
             c.confirmSelectionWithKeyboard()
             switch c.outcome {
@@ -337,13 +285,6 @@ enum ScreenshotSelectionRefreshContract {
                 expect(false, "keyboard confirmation returns the existing capture result for \(tool)")
             }
         }
-        for restricted in ["dragged region", "scrolling"] {
-            let c = Chooser(.screenshot)
-            c.requiresDraggedRegion = restricted == "dragged region"
-            c.scrollingCaptureEnabled = restricted == "scrolling"
-            c.confirmSelectionWithKeyboard()
-            expect(c.outcome == nil, "keyboard confirmation preserves the \(restricted) restriction")
-        }
         for tool in ScreenCaptureTool.allCases {
             for display in [nil, 1, 2, 3] as [CGDirectDisplayID?] {
                 let c = Chooser(tool)
@@ -358,25 +299,7 @@ enum ScreenshotSelectionRefreshContract {
                        "the repeat hint agrees with the production confirmation path")
             }
         }
-        let fullScreenScreenshot = Chooser(.screenshot)
-        fullScreenScreenshot.captureFullScreenFromControl(on: fullScreenScreenshot.panels[0])
-        if case .captured? = fullScreenScreenshot.outcome {
-            expect(true, "the full-screen control runs the screenshot capture path")
-        } else {
-            expect(false, "the full-screen control runs the screenshot capture path")
-        }
-        for tool in [ScreenCaptureTool.recording, .text, .color] {
-            let other = Chooser(tool)
-            other.captureFullScreenFromControl(on: other.panels[0])
-            expect(other.outcome == nil,
-                   "the full-screen control stays unavailable outside screenshot mode")
-        }
-        let scrolling = Chooser(.screenshot)
-        scrolling.scrollingCaptureEnabled = true
-        scrolling.captureFullScreenFromControl(on: scrolling.panels[0])
-        expect(scrolling.outcome == nil,
-               "scrolling capture keeps its region workflow instead of taking a full-screen capture")
-        let placement = Chooser(.screenshot)
+        let placement = Chooser(.recording)
         placement.placeFullScreenControlBelowNotch(
             screenFrame: placement.panels[1].screenFrame,
             surfaceHeight: 72)
@@ -405,64 +328,7 @@ enum ScreenshotSelectionRefreshContract {
         surfaceOptions.onCaptureControlsSurfaceChange?(.zero, 12)
         expect(surfaceController.placements.count == 1,
                "a stale island geometry callback cannot move a replacement selection")
-        let visibility = Chooser(.screenshot)
-        visibility.currentPointerLocation = CGPoint(x: 50, y: 50)
-        var progressChanges: [Bool] = []
-        visibility.screenCaptureOptions?.onSelectionProgressChange = { progressChanges.append($0) }
-        visibility.setSelectionInProgress(true)
-        visibility.setSelectionInProgress(false)
-        expect(visibility.panels.allSatisfy { $0.overlayView.guideVisibilityRefreshes == 2 }
-                && !visibility.panels[0].overlayView.fullScreenHost.isHidden
-                && visibility.panels[1].overlayView.fullScreenHost.isHidden
-                && progressChanges == [true, false],
-               "selection progress refreshes both chooser surfaces and notifies the island")
-        let hover = Chooser(.screenshot)
-        hover.currentPointerLocation = CGPoint(x: 50, y: 50)
-        let hoverView = hover.panels[0].overlayView
-        hoverView.fullScreenHost.frame = CGRect(x: 40, y: 40, width: 20, height: 20)
-        hoverView.refreshFullScreenControlVisibility()
-        hoverView.updatePointerHover(CGPoint(x: 50, y: 50))
-        expect(hoverView.hoveredWindow == nil,
-               "hovering the full-screen action suppresses the window capture highlight")
-        hoverView.updatePointerHover(CGPoint(x: 20, y: 20))
-        expect(hoverView.hoveredWindow?.windowID == 11,
-               "window highlighting resumes immediately outside the full-screen action")
-        hoverView.highlightWindows = false
-        hoverView.updatePointerHover(CGPoint(x: 25, y: 25))
-        expect(hoverView.hoveredWindow == nil,
-               "disabling window highlights clears the previous hover target")
-        expect(hoverView.pointerIsInside && hoverView.hoverPoint == CGPoint(x: 25, y: 25),
-               "disabling window highlights keeps pointer tracking for the magnifier")
-        expect(hover.acceptsWindowClick
-                && ScreenshotSupport.window(at: CGPoint(x: 25, y: 25), in: hoverView.windows)?.windowID == 11,
-               "window capture remains available when its hover highlight is hidden")
-        hoverView.highlightWindows = true
-        hoverView.updatePointerHover(CGPoint(x: 25, y: 25))
-        expect(hoverView.hoveredWindow?.windowID == 11,
-               "enabling window highlights restores the hover target")
-        hoverView.setNotchCaptureControlsHeight(180)
-        hoverView.needsLayout = false
-        hoverView.fullScreenControlHoverChanged(true)
-        hoverView.setNotchCaptureControlsHeight(40)
-        expect(hoverView.notchCaptureControlsHeight == 180 && !hoverView.needsLayout,
-               "an island collapse cannot move the full-screen action while it is hovered")
-        hoverView.fullScreenControlHoverChanged(false)
-        expect(hoverView.notchCaptureControlsHeight == 40 && hoverView.needsLayout,
-               "the latest island geometry is applied as soon as the pointer leaves the action")
-        let hiddenHover = Chooser(.screenshot)
-        hiddenHover.currentPointerLocation = CGPoint(x: 50, y: 50)
-        let hiddenHoverView = hiddenHover.panels[0].overlayView
-        hiddenHoverView.refreshFullScreenControlVisibility()
-        hiddenHoverView.fullScreenControlHoverChanged(true)
-        hiddenHoverView.setNotchCaptureControlsHeight(180)
-        hiddenHover.activeTool = .recording
-        hiddenHoverView.refreshFullScreenControlVisibility()
-        expect(hiddenHoverView.fullScreenHost.isHidden
-                && !hiddenHoverView.fullScreenControlHovered
-                && hiddenHoverView.notchCaptureControlsHeight == 180
-                && !hiddenHoverView.hasDeferredNotchCaptureControlsHeight,
-               "hiding a hovered full-screen action clears hover and applies deferred island geometry")
-        for other in [ScreenCaptureTool.screenshot, .text, .color] {
+        for other in [ScreenCaptureTool.color] {
             for (from, to) in [
                 (ScreenCaptureTool.recording, other), (other, ScreenCaptureTool.recording),
             ] {
@@ -493,9 +359,8 @@ enum ScreenshotSelectionRefreshContract {
                 ScreenshotCaptureEngine.complete(request, displays: [1, 2])
                 await drain()
                 expect(c.acceptsCaptureInput, "successful refresh restores capture input")
-                expect(c.panels[0].overlayView.fullScreenHost.isHidden == (to != .screenshot)
-                        && c.panels[1].overlayView.fullScreenHost.isHidden,
-                       "a ready source restores the full-screen action only for screenshots on the pointer display")
+                expect(c.panels.allSatisfy { $0.overlayView.fullScreenHost.isHidden },
+                       "the chooser shows no full-screen action for recording or color")
                 expect(
                     c.panels.allSatisfy { $0.frozenImage!.excluded.contains(11) == (to == .recording) },
                     "both displays use the selected tool visibility")
@@ -513,7 +378,7 @@ enum ScreenshotSelectionRefreshContract {
         for available: [CGDirectDisplayID] in [[], [1]] {
             let failed = Chooser(.recording)
             let r = ScreenshotCaptureEngine.requests.count
-            failed.select(.screenshot)
+            failed.select(.color)
             await drain()
             ScreenshotCaptureEngine.complete(r, displays: available)
             await drain()
@@ -531,49 +396,9 @@ enum ScreenshotSelectionRefreshContract {
                 expect(false, "failed selection cannot subsequently save a stale screenshot")
             }
         }
-        // A 1x panel whose window came back as a 2x composite records 2x, so
-        // the editor, pinned image and 1x export size it by its own pixels.
-        for reported: CGFloat? in [nil, 2] {
-            ScreenshotCaptureEngine.windowCaptureScale = reported
-            let window = Chooser(.screenshot)
-            // Without freeze there is no still, so the window is captured live.
-            window.panels[0].frozenImage = nil
-            window.confirmWindow(11, frame: CGRect(x: 0, y: 0, width: 50, height: 50), on: window.panels[0])
-            await drain()
-            if case .captured(let capture)? = window.outcome {
-                expect(capture.scale == (reported ?? window.panels[0].pixelScale),
-                       "a window capture records the scale the engine captured it at")
-            } else {
-                expect(false, "a window capture records the scale the engine captured it at")
-            }
-        }
-        ScreenshotCaptureEngine.windowCaptureScale = nil
-        // A frozen desktop can include a third-party window and cannot hold
-        // both halves of a spanning window. Neither should become the source.
-        for tool in [ScreenCaptureTool.screenshot, .text] {
-            for windowFrame in [CGRect(x: 0, y: 0, width: 50, height: 50),
-                                CGRect(x: 75, y: 0, width: 70, height: 50)] {
-                let chooser = Chooser(tool)
-                let panel = chooser.panels[0]
-                ScreenshotCaptureEngine.windowRequest = nil
-                chooser.confirmWindow(11, frame: windowFrame, on: panel)
-                await drain()
-                if case .captured(let capture)? = chooser.outcome {
-                    expect(chooser.panelsRetired
-                           && ScreenshotCaptureEngine.windowRequest?.id == 11
-                           && ScreenshotCaptureEngine.windowRequest?.composited == true
-                           && capture.image.excluded.isEmpty
-                           && capture.anchorRect == ScreenshotSupport.cocoaRect(
-                               fromFlippedView: windowFrame, screenFrame: panel.screenFrame),
-                           "a frozen window click requests the complete isolated composited window")
-                } else {
-                    expect(false, "a frozen window click returns a scoped capture")
-                }
-            }
-        }
         let rapid = Chooser(.recording)
         let r3 = ScreenshotCaptureEngine.requests.count
-        rapid.select(.screenshot)
+        rapid.select(.color)
         await drain()
         rapid.select(.recording)
         await drain()
@@ -590,7 +415,7 @@ enum ScreenshotSelectionRefreshContract {
             "latest source restores input with current visibility")
         let reverse = Chooser(.recording)
         let rr = ScreenshotCaptureEngine.requests.count
-        reverse.select(.screenshot)
+        reverse.select(.color)
         await drain()
         reverse.select(.recording)
         await drain()
@@ -603,7 +428,7 @@ enum ScreenshotSelectionRefreshContract {
             "old success arriving last cannot overwrite current pixels")
         let cancelled = Chooser(.recording)
         let r4 = ScreenshotCaptureEngine.requests.count
-        cancelled.select(.screenshot)
+        cancelled.select(.color)
         await drain()
         cancelled.finish(.cancelled)
         ScreenshotCaptureEngine.complete(r4, displays: [1, 2])
@@ -611,65 +436,6 @@ enum ScreenshotSelectionRefreshContract {
         expect(
             !cancelled.acceptsCaptureInput && cancelled.panels[0].frozenImage!.excluded.contains(11),
             "cancelled selection ignores delayed refresh")
-        let same = Chooser(.screenshot)
-        let count = ScreenshotCaptureEngine.requests.count
-        same.select(.text)
-        same.select(.color)
-        await drain()
-        expect(
-            ScreenshotCaptureEngine.requests.count == count && same.acceptsCaptureInput,
-            "equal source tools reuse pixels without pausing capture")
-        let follow = Chooser(.screenshot)
-        let rf = ScreenshotCaptureEngine.requests.count
-        follow.select(.recording)
-        await drain()
-        ReviewDefaults.current.values["hide"] = true
-        follow.select(.text)
-        await drain()
-        ScreenshotCaptureEngine.complete(rf + 1, displays: [1, 2])
-        await drain()
-        ScreenshotCaptureEngine.complete(rf, displays: [1, 2])
-        await drain()
-        expect(
-            follow.panels.allSatisfy { $0.frozenImage!.excluded.contains(11) && $0.windows.isEmpty },
-            "later preference choice wins over old completion")
-        ReviewDefaults.current.values["hide"] = false
-        let rshow = ScreenshotCaptureEngine.requests.count
-        follow.select(.screenshot)
-        await drain()
-        ScreenshotCaptureEngine.complete(rshow, displays: [1, 2])
-        await drain()
-        expect(
-            follow.panels.allSatisfy { !$0.frozenImage!.excluded.contains(11) && !$0.windows.isEmpty },
-            "showing windows again restores editor visibility")
-        let live = Chooser(.recording)
-        let rl = ScreenshotCaptureEngine.requests.count
-        live.select(.text)
-        await drain()
-        ReviewDefaults.current.values["freeze"] = false
-        live.select(.screenshot)
-        expect(
-            live.acceptsCaptureInput
-                && live.panels.allSatisfy { $0.frozenImage == nil && !$0.windows.isEmpty },
-            "switching to live capture resumes with current selectable windows")
-        ScreenshotCaptureEngine.complete(rl, displays: [1, 2])
-        await drain()
-        expect(
-            live.panels.allSatisfy { $0.frozenImage == nil },
-            "an old frozen result cannot replace live capture")
-        let loupe = Chooser(.screenshot)
-        let loupeRequest = ScreenshotCaptureEngine.requests.count
-        loupe.loadLiveLoupeImages()
-        await drain()
-        loupe.select(.recording)
-        await drain()
-        ScreenshotCaptureEngine.complete(loupeRequest + 1, displays: [1, 2])
-        await drain()
-        ScreenshotCaptureEngine.complete(loupeRequest, displays: [1, 2])
-        await drain()
-        expect(
-            loupe.panels.allSatisfy { $0.overlayView.loupeImage == nil },
-            "a previous tool's delayed live loupe cannot replace the current source")
 
     }
 }

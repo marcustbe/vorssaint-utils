@@ -308,8 +308,7 @@ enum NotchTests {
         // The narrowest mathematical split can strand the preposition on
         // line one. The actual second line must fit at the scale floor.
         let phrases: [(AppLanguage, ScreenCaptureTool, String)] = [
-            (.es, .screenshot, "de pantalla"), (.ca, .screenshot, "de pantalla"),
-            (.ptBR, .scrolling, "com rolagem"), (.fr, .color, "de couleur")
+            (.fr, .color, "de couleur")
         ]
         for (language, tool, phrase) in phrases {
             let title = tool.settingsTitle(.localized(language), language: language)
@@ -340,7 +339,7 @@ enum NotchTests {
                 suite.expect(height > 0 && height <= 28,
                              "the narrowest capture row fits \(language.rawValue) \(tool.rawValue) in two lines")
                 switch (tool, language) {
-                case (.color, .es), (.scrolling, .it), (.recording, .it), (.recording, .fr):
+                case (.color, .es), (.recording, .it), (.recording, .fr):
                     for word in label.split(whereSeparator: { $0.isWhitespace }) {
                         let token = Text(String(word)).font(.system(size: 11 * 0.85, weight: .medium))
                             .fontWidth(.compressed).fixedSize()
@@ -2902,8 +2901,8 @@ enum NotchTests {
             suite.expect(tool.capturesAudio == (tool == .recording),
                    "only screen recording shows microphone and system-audio controls: \(tool.rawValue)")
         }
-        suite.expect(!NotchSupport.routes(.clipboard, in: defaults) && NotchSupport.routes(.capture, in: defaults),
-               "clipboard activity still needs history capture while installed captures start enabled")
+        suite.expect(!NotchSupport.routes(.clipboard, in: defaults) && !NotchSupport.routes(.capture, in: defaults),
+               "clipboard activity still needs history capture; the old capture preview activity is gone")
         defaults.set(true, forKey: DefaultsKey.clipboardHistoryEnabled)
         suite.expect(NotchSupport.routes(.clipboard, in: defaults), "installed clipboard activity starts once history capture is enabled")
         suite.expect(NotchSupport.routesScratchpad(in: defaults), "Scratchpad defaults to its visible island page")

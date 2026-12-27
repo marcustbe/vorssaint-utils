@@ -179,6 +179,8 @@ final class NotchService: ObservableObject {
     /// Find runs against the island's own text view, which the page holds;
     /// the key arrives here, so it is passed on the way Command-W already is.
     @Published private(set) var scratchpadFindSerial = 0
+    /// Shift-Command-L in the island's pad: the view's editor makes the checklist.
+    @Published private(set) var scratchpadChecklistSerial = 0
     private(set) var scratchpadFindAction = NSTextFinder.Action.showFindInterface
     /// The last ⌘1–⌘9 pressed on the Clipboard page, which the page turns
     /// into a paste of the entry at that place.
@@ -2051,10 +2053,8 @@ final class NotchService: ObservableObject {
         guard let action = ScratchpadFocusedShortcut.action(charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                                                                commandOnly: commandOnly,
                                                                shift: shift,
-                                                               canCreatePad: pad.canCreatePad,
                                                                canClosePad: pad.canClosePad) else {
-            // At the tab limit Command-T still belongs to the pad, not the text.
-            return commandOnly && !shift && event.charactersIgnoringModifiers?.lowercased() == "t"
+            return false
         }
         switch action {
         case .createPad: pad.createPad(defaultName: FeatureStrings.scratchpad(L10n.shared.language).pageTitle)
@@ -2063,6 +2063,7 @@ final class NotchService: ObservableObject {
         case .find: requestScratchpadFind(.showFindInterface)
         case .findNext: requestScratchpadFind(.nextMatch)
         case .findPrevious: requestScratchpadFind(.previousMatch)
+        case .checklist: scratchpadChecklistSerial += 1
         }
         return true
     }
@@ -2094,7 +2095,7 @@ final class NotchService: ObservableObject {
             switch item {
             case .keepAwake: KeepAwakeManager.shared.toggle()
             case .microphone: MicMuteService.shared.toggle()
-            case .screenshot: perform { ScreenshotService.shared.capture() }
+            case .screenshot: perform { CaptureService.shared.capture(.region) }
             case .recording: perform { ScreenRecorderService.shared.toggle() }
             case .speedTest: showMetric(.network)
             case .panel: openAppPanel()

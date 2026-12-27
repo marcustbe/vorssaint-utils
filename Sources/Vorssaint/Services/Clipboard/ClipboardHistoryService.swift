@@ -733,36 +733,6 @@ final class ClipboardHistoryService: ObservableObject {
         }
     }
 
-    func editImage(_ entry: ClipboardHistoryEntry) {
-        if let url = ClipboardHistoryImageSupport.copiedImageFileURL(entry) {
-            guard AppFeature.screenshot.isAvailable else { return }
-            hideHistoryWindow()
-            (NSApp.delegate as? AppDelegate)?.closePopover()
-            ScreenshotService.shared.editImage(at: url)
-            return
-        }
-        guard entry.kind == .image, AppFeature.screenshot.isAvailable,
-              let directory = ClipboardImageStore.directory else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let capture = autoreleasepool {
-                ClipboardHistoryImageSupport.editorImage(for: entry, directory: directory)
-                    .flatMap { ScreenshotService.imageCapture(from: $0) }
-            }
-            DispatchQueue.main.async {
-                guard AppFeature.screenshot.isAvailable else { return }
-                guard let capture else {
-                    NSSound.beep()
-                    return
-                }
-                self.hideHistoryWindow()
-                (NSApp.delegate as? AppDelegate)?.closePopover()
-                NotchService.shared.perform {
-                    ScreenshotService.shared.openEditor(with: capture)
-                }
-            }
-        }
-    }
-
     /// No paste follows these two, so nothing has to wait for the write: the
     /// window closes now and a stale entry simply leaves the clipboard as the
     /// user left it.
@@ -1724,14 +1694,20 @@ final class ClipboardHistoryService: ObservableObject {
 
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
+        // Fixed size, and pinned against window managers' snap commands.
         let panel = ClipboardShelfPanel(contentRect: .zero,
                                         styleMask: [.titled, .closable,
                                                     .fullSizeContentView, .nonactivatingPanel],
                                         backing: .buffered,
                                         defer: false)
+        panel.settingsFeature = .clipboardHistory
         panel.title = FeatureStrings.clipboard(L10n.shared.language).title
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
+        // The view draws Liquid Glass with its own round corners; a clear,
+        // non-opaque panel lets that shape be the window.
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -1788,11 +1764,12 @@ final class ClipboardHistoryService: ObservableObject {
     }
 
     private func preferredPanelSize(visibleFrame: NSRect) -> NSSize {
-        let defaults = UserDefaults.standard
+        // The window has a fixed size; sizes saved by earlier resizable
+        // builds are ignored.
         return ClipboardHistoryWindowSizing.contentSize(
             preview: quickPreviewPresented,
-            savedWidth: defaults.double(forKey: DefaultsKey.clipboardHistoryWindowWidth),
-            savedHeight: defaults.double(forKey: DefaultsKey.clipboardHistoryWindowHeight),
+            savedWidth: 0,
+            savedHeight: 0,
             visibleFrame: visibleFrame)
     }
 
@@ -1835,9 +1812,7 @@ final class ClipboardHistoryService: ObservableObject {
                            display: true,
                            animate: false)
         case .list:
-            panel.isOpaque = true
-            panel.backgroundColor = .windowBackgroundColor
-            panel.styleMask.insert(.resizable)
+            panel.styleMask.remove(.resizable)
             let defaults = UserDefaults.standard
             if defaults.object(forKey: DefaultsKey.clipboardHistoryWindowX) != nil,
                defaults.object(forKey: DefaultsKey.clipboardHistoryWindowY) != nil,
@@ -2320,7 +2295,7 @@ private final class ClipboardPanelSizeLimit: NSObject, NSWindowDelegate {
 /// AppKit keeps a titled window's frame on screen, which would cut the
 /// shelf's slide short at the bottom edge. The constraint is lifted only
 /// while the shelf slides.
-private final class ClipboardShelfPanel: OverlayPanel {
+private final class ClipboardShelfPanel: PinnedOverlayPanel {
     // A focused floating window can reach status bar level in full screen.
     // Stay one step above it, below pop-up menus and screen shields.
     static let historyLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)

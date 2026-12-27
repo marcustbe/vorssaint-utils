@@ -11,6 +11,8 @@ final class ColorSamplerService: ObservableObject {
 
     /// The system sampler must stay referenced while its loupe is up.
     private var activeSampler: NSColorSampler?
+    /// The live value under the loupe while it is up.
+    private let readout = ColorSamplerReadout()
 
     private init() {}
 
@@ -24,11 +26,13 @@ final class ColorSamplerService: ObservableObject {
         activeSampler = sampler
         sampler.show { [weak self] color in
             DispatchQueue.main.async {
+                self?.readout.stop()
                 self?.activeSampler = nil
                 guard let color else { return }
                 self?.copy(color)
             }
         }
+        readout.start()
     }
 
     func receiveUnifiedColor(_ color: NSColor) {
@@ -60,6 +64,12 @@ final class ColorSamplerService: ObservableObject {
         pasteboard.clearContents()
         pasteboard.declareVorssaintSource()
         pasteboard.setString(value, forType: .string)
+        // During an Explain recording the pick also goes into its text.
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { ExplainRecorder.colorPicked(color, copied: value) }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { ExplainRecorder.colorPicked(color, copied: value) } }
+        }
         return value
     }
 

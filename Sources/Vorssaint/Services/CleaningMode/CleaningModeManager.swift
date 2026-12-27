@@ -122,6 +122,7 @@ final class CleaningModeManager: ObservableObject {
         // the cleaning overlay.
         MouseButtonShortcutService.shared.suspend()
         RadialMenuService.shared.suspend()
+        AppRingService.shared.suspend()
         unlock.reset()
         unlockProgress = 0
         isActive = true

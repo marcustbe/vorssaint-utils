@@ -24,6 +24,7 @@ struct ScratchpadFeatureStrings {
     let retentionMonth: String
     let retentionCaption: String
     let closeOnClickOutside: String
+    let showWindowButtons: String
     let keepOpen: String
     let backgroundOpacity: String
     let backgroundTranslucent: String
@@ -35,7 +36,6 @@ struct ScratchpadFeatureStrings {
     let saveName: String
     let cancel: String
     let deletePadMessageFormat: String
-    let padLimitFormat: String
     let previewFormatting: String
     let editText: String
     /// How a task's checkbox in the formatted reading tells VoiceOver whether
@@ -53,6 +53,24 @@ struct ScratchpadFeatureStrings {
     let markLink: String
     let formatMarks: String
     let textSize: String
+    /// The floating pad's list of every pad, which takes over the window.
+    let browsePads: String
+    let searchPads: String
+    let noPadsFound: String
+    /// The word count under the text: one word, then any other number.
+    let wordCountOne: String
+    let wordCountFormat: String
+    let addImage: String
+    /// The formats capsule's menus and the marks only it offers.
+    let markTextStyle: String
+    let markList: String
+    let markCodeBlock: String
+    let markTask: String
+    /// The ⌘ menu's list of text deleted in the last 30 days.
+    let recentlyDeleted: String
+    /// Pinned pads head the sidebar.
+    let pinPad: String
+    let unpinPad: String
 }
 
 extension FeatureStrings {
@@ -101,6 +119,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "After a month unused",
         retentionCaption: "The pad empties itself once the text goes that long without edits.",
         closeOnClickOutside: "Close when I click outside",
+        showWindowButtons: "Show window buttons",
         keepOpen: "Keep open",
         backgroundOpacity: "Pad background",
         backgroundTranslucent: "Translucent",
@@ -112,7 +131,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Save",
         cancel: "Cancel",
         deletePadMessageFormat: "Delete “%@” and everything in it?",
-        padLimitFormat: "You can keep up to %d scratchpads",
         previewFormatting: "Show formatting",
         editText: "Edit text",
         taskDone: "Done",
@@ -127,7 +145,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Code",
         markLink: "Link",
         formatMarks: "Formatting",
-        textSize: "Text size"
+        textSize: "Text size",
+        browsePads: "Browse scratchpads",
+        searchPads: "Search scratchpads",
+        noPadsFound: "No scratchpads found",
+        wordCountOne: "1 word",
+        wordCountFormat: "%d words",
+        addImage: "Add image…",
+        markTextStyle: "Text style",
+        markList: "List",
+        markCodeBlock: "Code block",
+        markTask: "Checklist",
+        recentlyDeleted: "Recently Deleted",
+        pinPad: "Pin note",
+        unpinPad: "Unpin note"
     )
 
     static let nl = ScratchpadFeatureStrings(
@@ -150,6 +181,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Na een maand ongebruikt",
         retentionCaption: "Het kladblok wordt geleegd zodra de tekst zo lang niet is gewijzigd.",
         closeOnClickOutside: "Sluit als ik erbuiten klik",
+        showWindowButtons: "Toon vensterknoppen",
         keepOpen: "Houd open",
         backgroundOpacity: "Kladblokachtergrond",
         backgroundTranslucent: "Doorschijnend",
@@ -161,7 +193,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Bewaar",
         cancel: "Annuleer",
         deletePadMessageFormat: "‘%@’ en alle inhoud verwijderen?",
-        padLimitFormat: "Je kunt maximaal %d kladblokken bewaren",
         previewFormatting: "Toon opmaak",
         editText: "Wijzig tekst",
         taskDone: "Gereed",
@@ -176,7 +207,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Code",
         markLink: "Link",
         formatMarks: "Opmaak",
-        textSize: "Tekstgrootte"
+        textSize: "Tekstgrootte",
+        browsePads: "Bekijk kladblokken",
+        searchPads: "Zoek in kladblokken",
+        noPadsFound: "Geen kladblokken gevonden",
+        wordCountOne: "1 woord",
+        wordCountFormat: "%d woorden",
+        addImage: "Voeg afbeelding toe…",
+        markTextStyle: "Tekststijl",
+        markList: "Lijst",
+        markCodeBlock: "Codeblok",
+        markTask: "Takenlijst",
+        recentlyDeleted: "Onlangs verwijderd",
+        pinPad: "Zet notitie vast",
+        unpinPad: "Maak notitie los"
     )
 
     static let ptBR = ScratchpadFeatureStrings(
@@ -199,6 +243,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Após um mês sem uso",
         retentionCaption: "O bloco se esvazia quando o texto passa esse tempo sem edições.",
         closeOnClickOutside: "Fechar ao clicar fora",
+        showWindowButtons: "Mostrar botões da janela",
         keepOpen: "Manter aberto",
         backgroundOpacity: "Fundo do bloco",
         backgroundTranslucent: "Translúcido",
@@ -210,7 +255,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Salvar",
         cancel: "Cancelar",
         deletePadMessageFormat: "Apagar “%@” e todo o conteúdo?",
-        padLimitFormat: "Você pode manter até %d rascunhos",
         previewFormatting: "Ver formatação",
         editText: "Editar texto",
         taskDone: "Concluída",
@@ -225,7 +269,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Código",
         markLink: "Link",
         formatMarks: "Formatação",
-        textSize: "Tamanho do texto"
+        textSize: "Tamanho do texto",
+        browsePads: "Ver rascunhos",
+        searchPads: "Buscar rascunhos",
+        noPadsFound: "Nenhum rascunho encontrado",
+        wordCountOne: "1 palavra",
+        wordCountFormat: "%d palavras",
+        addImage: "Adicionar imagem…",
+        markTextStyle: "Estilo do texto",
+        markList: "Lista",
+        markCodeBlock: "Bloco de código",
+        markTask: "Lista de tarefas",
+        recentlyDeleted: "Apagados recentemente",
+        pinPad: "Fixar nota",
+        unpinPad: "Desafixar nota"
     )
 
     static let tr = ScratchpadFeatureStrings(
@@ -248,6 +305,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Bir ay kullanılmayınca",
         retentionCaption: "Metin bu süre boyunca düzenlenmezse defter kendini boşaltır.",
         closeOnClickOutside: "Dışarı tıklayınca kapat",
+        showWindowButtons: "Pencere düğmelerini göster",
         keepOpen: "Açık tut",
         backgroundOpacity: "Defter arka planı",
         backgroundTranslucent: "Yarı saydam",
@@ -259,7 +317,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Kaydet",
         cancel: "Vazgeç",
         deletePadMessageFormat: "“%@” ve içindeki her şey silinsin mi?",
-        padLimitFormat: "%d adede kadar karalama defteri tutabilirsiniz",
         previewFormatting: "Biçimlendirmeyi göster",
         editText: "Metni düzenle",
         taskDone: "Tamamlandı",
@@ -274,7 +331,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Kod",
         markLink: "Bağlantı",
         formatMarks: "Biçimlendirme",
-        textSize: "Metin boyutu"
+        textSize: "Metin boyutu",
+        browsePads: "Karalama defterlerine göz at",
+        searchPads: "Karalama defterlerinde ara",
+        noPadsFound: "Karalama defteri bulunamadı",
+        wordCountOne: "1 kelime",
+        wordCountFormat: "%d kelime",
+        addImage: "Görsel ekle…",
+        markTextStyle: "Metin stili",
+        markList: "Liste",
+        markCodeBlock: "Kod bloğu",
+        markTask: "Yapılacaklar listesi",
+        recentlyDeleted: "Son silinenler",
+        pinPad: "Notu sabitle",
+        unpinPad: "Notun sabitlemesini kaldır"
     )
 
     static let ru = ScratchpadFeatureStrings(
@@ -297,6 +367,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Через месяц без правок",
         retentionCaption: "Черновик очищается сам, если текст столько времени не редактировался.",
         closeOnClickOutside: "Закрывать при щелчке снаружи",
+        showWindowButtons: "Показывать кнопки окна",
         keepOpen: "Оставить открытым",
         backgroundOpacity: "Фон черновика",
         backgroundTranslucent: "Полупрозрачный",
@@ -308,7 +379,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Сохранить",
         cancel: "Отмена",
         deletePadMessageFormat: "Удалить «%@» вместе со всем содержимым?",
-        padLimitFormat: "Можно хранить до %d черновиков",
         previewFormatting: "Показать форматирование",
         editText: "Редактировать текст",
         taskDone: "Выполнено",
@@ -323,7 +393,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Код",
         markLink: "Ссылка",
         formatMarks: "Форматирование",
-        textSize: "Размер текста"
+        textSize: "Размер текста",
+        browsePads: "Все черновики",
+        searchPads: "Поиск черновиков",
+        noPadsFound: "Черновики не найдены",
+        wordCountOne: "Слов: 1",
+        wordCountFormat: "Слов: %d",
+        addImage: "Добавить изображение…",
+        markTextStyle: "Стиль текста",
+        markList: "Список",
+        markCodeBlock: "Блок кода",
+        markTask: "Список задач",
+        recentlyDeleted: "Недавно удалённые",
+        pinPad: "Закрепить заметку",
+        unpinPad: "Открепить заметку"
     )
 
     static let es = ScratchpadFeatureStrings(
@@ -346,6 +429,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Tras un mes sin uso",
         retentionCaption: "El bloc se vacía cuando el texto pasa ese tiempo sin cambios.",
         closeOnClickOutside: "Cerrar al hacer clic fuera",
+        showWindowButtons: "Mostrar botones de la ventana",
         keepOpen: "Mantener abierto",
         backgroundOpacity: "Fondo del borrador",
         backgroundTranslucent: "Translúcido",
@@ -357,7 +441,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Guardar",
         cancel: "Cancelar",
         deletePadMessageFormat: "¿Eliminar “%@” y todo su contenido?",
-        padLimitFormat: "Puedes guardar hasta %d borradores",
         previewFormatting: "Ver formato",
         editText: "Editar texto",
         taskDone: "Completada",
@@ -372,7 +455,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Código",
         markLink: "Enlace",
         formatMarks: "Formato",
-        textSize: "Tamaño del texto"
+        textSize: "Tamaño del texto",
+        browsePads: "Ver borradores",
+        searchPads: "Buscar borradores",
+        noPadsFound: "No se encontraron borradores",
+        wordCountOne: "1 palabra",
+        wordCountFormat: "%d palabras",
+        addImage: "Añadir imagen…",
+        markTextStyle: "Estilo de texto",
+        markList: "Lista",
+        markCodeBlock: "Bloque de código",
+        markTask: "Lista de tareas",
+        recentlyDeleted: "Eliminado recientemente",
+        pinPad: "Fijar nota",
+        unpinPad: "Dejar de fijar nota"
     )
 
     static let ca = ScratchpadFeatureStrings(
@@ -396,6 +492,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Després d’un mes sense ús",
         retentionCaption: "El bloc es buida quan el text passa aquest temps sense canvis.",
         closeOnClickOutside: "Tanca en fer clic a fora",
+        showWindowButtons: "Mostra els botons de la finestra",
         keepOpen: "Mantén obert",
         backgroundOpacity: "Fons del bloc",
         backgroundTranslucent: "Translúcid",
@@ -407,7 +504,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Desa",
         cancel: "Cancel·la",
         deletePadMessageFormat: "Vols eliminar “%@” i tot el que conté?",
-        padLimitFormat: "Pots tenir fins a %d blocs de notes",
         previewFormatting: "Mostra el format",
         editText: "Edita el text",
         taskDone: "Feta",
@@ -422,7 +518,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Codi",
         markLink: "Enllaç",
         formatMarks: "Format",
-        textSize: "Mida del text"
+        textSize: "Mida del text",
+        browsePads: "Mostra els esborranys",
+        searchPads: "Cerca als esborranys",
+        noPadsFound: "No s’ha trobat cap esborrany",
+        wordCountOne: "1 paraula",
+        wordCountFormat: "%d paraules",
+        addImage: "Afegeix una imatge…",
+        markTextStyle: "Estil del text",
+        markList: "Llista",
+        markCodeBlock: "Bloc de codi",
+        markTask: "Llista de tasques",
+        recentlyDeleted: "Eliminats recentment",
+        pinPad: "Fixa la nota",
+        unpinPad: "Deixa de fixar la nota"
     )
 
     static let sk = ScratchpadFeatureStrings(
@@ -445,6 +554,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Po mesiaci bez použitia",
         retentionCaption: "Blok sa sám vyprázdni, keď text zostane taký dlho bez úprav.",
         closeOnClickOutside: "Zavrieť pri kliknutí mimo",
+        showWindowButtons: "Zobraziť tlačidlá okna",
         keepOpen: "Nechať otvorené",
         backgroundOpacity: "Pozadie bloku",
         backgroundTranslucent: "Priesvitné",
@@ -456,7 +566,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Uložiť",
         cancel: "Zrušiť",
         deletePadMessageFormat: "Vymazať „%@“ a celý jeho obsah?",
-        padLimitFormat: "Maximálny počet poznámkových blokov: %d",
         previewFormatting: "Zobraziť formátovanie",
         editText: "Upraviť text",
         taskDone: "Dokončená",
@@ -471,7 +580,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Kód",
         markLink: "Odkaz",
         formatMarks: "Formátovanie",
-        textSize: "Veľkosť textu"
+        textSize: "Veľkosť textu",
+        browsePads: "Prehľadávať poznámkové bloky",
+        searchPads: "Hľadať v poznámkových blokoch",
+        noPadsFound: "Nenašli sa žiadne poznámkové bloky",
+        wordCountOne: "Slová: 1",
+        wordCountFormat: "Slová: %d",
+        addImage: "Pridať obrázok…",
+        markTextStyle: "Štýl textu",
+        markList: "Zoznam",
+        markCodeBlock: "Blok kódu",
+        markTask: "Zoznam úloh",
+        recentlyDeleted: "Nedávno vymazané",
+        pinPad: "Pripnúť poznámku",
+        unpinPad: "Odopnúť poznámku"
     )
 
     static let cs = ScratchpadFeatureStrings(
@@ -494,6 +616,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Po měsíci bez použití",
         retentionCaption: "Blok se sám vyprázdní, když text zůstane tak dlouho bez úprav.",
         closeOnClickOutside: "Zavřít při kliknutí mimo",
+        showWindowButtons: "Zobrazit tlačítka okna",
         keepOpen: "Nechat otevřené",
         backgroundOpacity: "Pozadí bloku",
         backgroundTranslucent: "Průsvitné",
@@ -505,7 +628,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Uložit",
         cancel: "Zrušit",
         deletePadMessageFormat: "Smazat „%@“ a celý jeho obsah?",
-        padLimitFormat: "Maximální počet poznámkových bloků: %d",
         previewFormatting: "Zobrazit formátování",
         editText: "Upravit text",
         taskDone: "Dokončená",
@@ -520,7 +642,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Kód",
         markLink: "Odkaz",
         formatMarks: "Formátování",
-        textSize: "Velikost textu"
+        textSize: "Velikost textu",
+        browsePads: "Procházet poznámkové bloky",
+        searchPads: "Hledat v poznámkových blocích",
+        noPadsFound: "Nenalezeny žádné poznámkové bloky",
+        wordCountOne: "Slova: 1",
+        wordCountFormat: "Slova: %d",
+        addImage: "Přidat obrázek…",
+        markTextStyle: "Styl textu",
+        markList: "Seznam",
+        markCodeBlock: "Blok kódu",
+        markTask: "Seznam úkolů",
+        recentlyDeleted: "Nedávno smazané",
+        pinPad: "Připnout poznámku",
+        unpinPad: "Odepnout poznámku"
     )
 
     static let de = ScratchpadFeatureStrings(
@@ -543,6 +678,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Nach einem Monat ohne Änderung",
         retentionCaption: "Der Zettel leert sich, wenn der Text so lange nicht bearbeitet wurde.",
         closeOnClickOutside: "Beim Klick außerhalb schließen",
+        showWindowButtons: "Fensterknöpfe anzeigen",
         keepOpen: "Offen halten",
         backgroundOpacity: "Hintergrund des Zettels",
         backgroundTranslucent: "Durchscheinend",
@@ -554,7 +690,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Sichern",
         cancel: "Abbrechen",
         deletePadMessageFormat: "„%@“ und den gesamten Inhalt löschen?",
-        padLimitFormat: "Du kannst bis zu %d Schmierzettel behalten",
         previewFormatting: "Formatierung zeigen",
         editText: "Text bearbeiten",
         taskDone: "Erledigt",
@@ -569,7 +704,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Code",
         markLink: "Link",
         formatMarks: "Formatierung",
-        textSize: "Textgröße"
+        textSize: "Textgröße",
+        browsePads: "Schmierzettel durchsuchen",
+        searchPads: "Schmierzettel suchen",
+        noPadsFound: "Keine Schmierzettel gefunden",
+        wordCountOne: "1 Wort",
+        wordCountFormat: "%d Wörter",
+        addImage: "Bild hinzufügen…",
+        markTextStyle: "Textstil",
+        markList: "Liste",
+        markCodeBlock: "Codeblock",
+        markTask: "Checkliste",
+        recentlyDeleted: "Zuletzt gelöscht",
+        pinPad: "Notiz anheften",
+        unpinPad: "Notiz loslösen"
     )
 
     static let fr = ScratchpadFeatureStrings(
@@ -592,6 +740,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Après un mois sans modification",
         retentionCaption: "Le bloc se vide quand le texte reste aussi longtemps sans modification.",
         closeOnClickOutside: "Fermer si je clique à l’extérieur",
+        showWindowButtons: "Afficher les boutons de la fenêtre",
         keepOpen: "Garder ouvert",
         backgroundOpacity: "Fond du brouillon",
         backgroundTranslucent: "Translucide",
@@ -603,7 +752,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Enregistrer",
         cancel: "Annuler",
         deletePadMessageFormat: "Supprimer «\u{00A0}%@\u{00A0}» et tout son contenu\u{00A0}?",
-        padLimitFormat: "Vous pouvez conserver jusqu’à %d brouillons",
         previewFormatting: "Afficher la mise en forme",
         editText: "Modifier le texte",
         taskDone: "Terminée",
@@ -618,7 +766,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Code",
         markLink: "Lien",
         formatMarks: "Mise en forme",
-        textSize: "Taille du texte"
+        textSize: "Taille du texte",
+        browsePads: "Parcourir les brouillons",
+        searchPads: "Rechercher dans les brouillons",
+        noPadsFound: "Aucun brouillon trouvé",
+        wordCountOne: "1 mot",
+        wordCountFormat: "%d mots",
+        addImage: "Ajouter une image…",
+        markTextStyle: "Style du texte",
+        markList: "Liste",
+        markCodeBlock: "Bloc de code",
+        markTask: "Liste de tâches",
+        recentlyDeleted: "Supprimés récemment",
+        pinPad: "Épingler la note",
+        unpinPad: "Désépingler la note"
     )
 
     static let it = ScratchpadFeatureStrings(
@@ -641,6 +802,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Dopo un mese senza modifiche",
         retentionCaption: "Il blocco si svuota quando il testo resta così a lungo senza modifiche.",
         closeOnClickOutside: "Chiudi quando clicco fuori",
+        showWindowButtons: "Mostra i pulsanti della finestra",
         keepOpen: "Mantieni aperto",
         backgroundOpacity: "Sfondo della bozza",
         backgroundTranslucent: "Traslucido",
@@ -652,7 +814,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Salva",
         cancel: "Annulla",
         deletePadMessageFormat: "Eliminare “%@” e tutto il contenuto?",
-        padLimitFormat: "Puoi conservare fino a %d bozze",
         previewFormatting: "Mostra formattazione",
         editText: "Modifica testo",
         taskDone: "Completata",
@@ -667,7 +828,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Codice",
         markLink: "Collegamento",
         formatMarks: "Formattazione",
-        textSize: "Dimensione del testo"
+        textSize: "Dimensione del testo",
+        browsePads: "Sfoglia bozze",
+        searchPads: "Cerca nelle bozze",
+        noPadsFound: "Nessuna bozza trovata",
+        wordCountOne: "1 parola",
+        wordCountFormat: "%d parole",
+        addImage: "Aggiungi immagine…",
+        markTextStyle: "Stile del testo",
+        markList: "Elenco",
+        markCodeBlock: "Blocco di codice",
+        markTask: "Elenco di attività",
+        recentlyDeleted: "Eliminati di recente",
+        pinPad: "Fissa nota",
+        unpinPad: "Non fissare più la nota"
     )
 
     static let ja = ScratchpadFeatureStrings(
@@ -690,6 +864,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "1か月使わなかったら",
         retentionCaption: "その期間編集がないと、メモは自動で空になります。",
         closeOnClickOutside: "外側をクリックしたら閉じる",
+        showWindowButtons: "ウインドウボタンを表示",
         keepOpen: "開いたままにする",
         backgroundOpacity: "メモの背景",
         backgroundTranslucent: "半透明",
@@ -701,7 +876,6 @@ extension ScratchpadFeatureStrings {
         saveName: "保存",
         cancel: "キャンセル",
         deletePadMessageFormat: "「%@」とその内容をすべて削除しますか？",
-        padLimitFormat: "クイックメモは最大%d個まで作成できます",
         previewFormatting: "書式を表示",
         editText: "テキストを編集",
         taskDone: "完了",
@@ -716,7 +890,20 @@ extension ScratchpadFeatureStrings {
         markCode: "コード",
         markLink: "リンク",
         formatMarks: "書式",
-        textSize: "文字サイズ"
+        textSize: "文字サイズ",
+        browsePads: "クイックメモを一覧",
+        searchPads: "クイックメモを検索",
+        noPadsFound: "クイックメモが見つかりません",
+        wordCountOne: "1語",
+        wordCountFormat: "%d語",
+        addImage: "画像を追加…",
+        markTextStyle: "テキストスタイル",
+        markList: "リスト",
+        markCodeBlock: "コードブロック",
+        markTask: "チェックリスト",
+        recentlyDeleted: "最近削除した項目",
+        pinPad: "メモをピンで固定",
+        unpinPad: "メモのピン固定を解除"
     )
 
     static let ko = ScratchpadFeatureStrings(
@@ -739,6 +926,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "한 달 동안 사용하지 않으면",
         retentionCaption: "그 기간 동안 편집이 없으면 메모가 자동으로 비워집니다.",
         closeOnClickOutside: "바깥을 클릭하면 닫기",
+        showWindowButtons: "윈도우 버튼 표시",
         keepOpen: "열어 두기",
         backgroundOpacity: "메모 배경",
         backgroundTranslucent: "반투명",
@@ -750,7 +938,6 @@ extension ScratchpadFeatureStrings {
         saveName: "저장",
         cancel: "취소",
         deletePadMessageFormat: "“%@” 및 모든 내용을 삭제할까요?",
-        padLimitFormat: "빠른 메모는 최대 %d개까지 만들 수 있습니다",
         previewFormatting: "서식 보기",
         editText: "텍스트 편집",
         taskDone: "완료됨",
@@ -765,7 +952,20 @@ extension ScratchpadFeatureStrings {
         markCode: "코드",
         markLink: "링크",
         formatMarks: "서식",
-        textSize: "텍스트 크기"
+        textSize: "텍스트 크기",
+        browsePads: "빠른 메모 둘러보기",
+        searchPads: "빠른 메모 검색",
+        noPadsFound: "빠른 메모를 찾을 수 없음",
+        wordCountOne: "1단어",
+        wordCountFormat: "%d단어",
+        addImage: "이미지 추가…",
+        markTextStyle: "텍스트 스타일",
+        markList: "목록",
+        markCodeBlock: "코드 블록",
+        markTask: "체크리스트",
+        recentlyDeleted: "최근 삭제된 항목",
+        pinPad: "메모 고정",
+        unpinPad: "메모 고정 해제"
     )
 
     static let zhHans = ScratchpadFeatureStrings(
@@ -788,6 +988,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "一个月未使用后",
         retentionCaption: "文本超过该时间没有编辑时，草稿板会自动清空。",
         closeOnClickOutside: "点击外部时关闭",
+        showWindowButtons: "显示窗口按钮",
         keepOpen: "保持打开",
         backgroundOpacity: "草稿板背景",
         backgroundTranslucent: "半透明",
@@ -799,7 +1000,6 @@ extension ScratchpadFeatureStrings {
         saveName: "保存",
         cancel: "取消",
         deletePadMessageFormat: "删除“%@”及其中的全部内容？",
-        padLimitFormat: "最多可保留 %d 个草稿板",
         previewFormatting: "显示格式",
         editText: "编辑文本",
         taskDone: "已完成",
@@ -814,7 +1014,20 @@ extension ScratchpadFeatureStrings {
         markCode: "代码",
         markLink: "链接",
         formatMarks: "格式",
-        textSize: "文字大小"
+        textSize: "文字大小",
+        browsePads: "浏览草稿板",
+        searchPads: "搜索草稿板",
+        noPadsFound: "未找到草稿板",
+        wordCountOne: "1 个字词",
+        wordCountFormat: "%d 个字词",
+        addImage: "添加图片…",
+        markTextStyle: "文本样式",
+        markList: "列表",
+        markCodeBlock: "代码块",
+        markTask: "清单",
+        recentlyDeleted: "最近删除",
+        pinPad: "置顶笔记",
+        unpinPad: "取消置顶笔记"
     )
 
     static let zhTW = ScratchpadFeatureStrings(
@@ -837,6 +1050,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "一個月未使用後",
         retentionCaption: "文字超過該時間沒有編輯時，草稿板會自動清空。",
         closeOnClickOutside: "點一下外部時關閉",
+        showWindowButtons: "顯示視窗按鈕",
         keepOpen: "保持開啟",
         backgroundOpacity: "草稿板背景",
         backgroundTranslucent: "半透明",
@@ -848,7 +1062,6 @@ extension ScratchpadFeatureStrings {
         saveName: "儲存",
         cancel: "取消",
         deletePadMessageFormat: "刪除「%@」和其中的所有內容？",
-        padLimitFormat: "最多可保留 %d 個草稿板",
         previewFormatting: "顯示格式",
         editText: "編輯文字",
         taskDone: "已完成",
@@ -863,7 +1076,20 @@ extension ScratchpadFeatureStrings {
         markCode: "程式碼",
         markLink: "連結",
         formatMarks: "格式",
-        textSize: "文字大小"
+        textSize: "文字大小",
+        browsePads: "瀏覽草稿板",
+        searchPads: "搜尋草稿板",
+        noPadsFound: "找不到草稿板",
+        wordCountOne: "1 個字詞",
+        wordCountFormat: "%d 個字詞",
+        addImage: "加入圖片…",
+        markTextStyle: "文字樣式",
+        markList: "列表",
+        markCodeBlock: "程式碼區塊",
+        markTask: "核對清單",
+        recentlyDeleted: "最近刪除",
+        pinPad: "置頂筆記",
+        unpinPad: "取消置頂筆記"
     )
 
     static let zhHK = ScratchpadFeatureStrings(
@@ -886,6 +1112,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "一個月未使用後",
         retentionCaption: "文字超過該時間沒有編輯，草稿板會自動清空。",
         closeOnClickOutside: "點一下外部時關閉",
+        showWindowButtons: "顯示視窗按鈕",
         keepOpen: "保持開啟",
         backgroundOpacity: "草稿板背景",
         backgroundTranslucent: "半透明",
@@ -897,7 +1124,6 @@ extension ScratchpadFeatureStrings {
         saveName: "儲存",
         cancel: "取消",
         deletePadMessageFormat: "刪除「%@」及當中的所有內容？",
-        padLimitFormat: "最多可保留 %d 個草稿板",
         previewFormatting: "顯示格式",
         editText: "編輯文字",
         taskDone: "已完成",
@@ -912,7 +1138,20 @@ extension ScratchpadFeatureStrings {
         markCode: "程式碼",
         markLink: "連結",
         formatMarks: "格式",
-        textSize: "文字大小"
+        textSize: "文字大小",
+        browsePads: "瀏覽草稿板",
+        searchPads: "搜尋草稿板",
+        noPadsFound: "找不到草稿板",
+        wordCountOne: "1 個字詞",
+        wordCountFormat: "%d 個字詞",
+        addImage: "加入圖片…",
+        markTextStyle: "文字樣式",
+        markList: "列表",
+        markCodeBlock: "程式碼區塊",
+        markTask: "核對清單",
+        recentlyDeleted: "最近刪除",
+        pinPad: "置頂筆記",
+        unpinPad: "取消置頂筆記"
     )
     static let uk = ScratchpadFeatureStrings(
         pageTitle: "Нотатник",
@@ -934,6 +1173,7 @@ extension ScratchpadFeatureStrings {
         retentionMonth: "Через місяць без використання",
         retentionCaption: "Блокнот очищається сам, коли текст залишається без редагувань стільки часу.",
         closeOnClickOutside: "Закривати при клаці зовні",
+        showWindowButtons: "Показувати кнопки вікна",
         keepOpen: "Тримати відкритою",
         backgroundOpacity: "Фон панелі",
         backgroundTranslucent: "Напівпрозорий",
@@ -945,7 +1185,6 @@ extension ScratchpadFeatureStrings {
         saveName: "Зберегти",
         cancel: "Скасувати",
         deletePadMessageFormat: "Видалити «%@» та все в ньому?",
-        padLimitFormat: "Ви можете зберігати до %d нотатників",
         previewFormatting: "Показувати форматування",
         editText: "Редагувати текст",
         taskDone: "Виконано",
@@ -960,7 +1199,20 @@ extension ScratchpadFeatureStrings {
         markCode: "Код",
         markLink: "Посилання",
         formatMarks: "Форматування",
-        textSize: "Розмір тексту"
+        textSize: "Розмір тексту",
+        browsePads: "Усі нотатники",
+        searchPads: "Пошук нотатників",
+        noPadsFound: "Нотатники не знайдено",
+        wordCountOne: "Слів: 1",
+        wordCountFormat: "Слів: %d",
+        addImage: "Додати зображення…",
+        markTextStyle: "Стиль тексту",
+        markList: "Список",
+        markCodeBlock: "Блок коду",
+        markTask: "Список завдань",
+        recentlyDeleted: "Нещодавно видалені",
+        pinPad: "Закріпити нотатку",
+        unpinPad: "Відкріпити нотатку"
     )
 }
 
@@ -978,6 +1230,11 @@ extension ScratchpadFeatureStrings {
         case .quote: return markQuote
         case .code: return markCode
         case .link: return markLink
+        case .heading1: return "\(markHeading) 1"
+        case .heading2: return "\(markHeading) 2"
+        case .heading3: return "\(markHeading) 3"
+        case .codeBlock: return markCodeBlock
+        case .task: return markTask
         }
     }
 }

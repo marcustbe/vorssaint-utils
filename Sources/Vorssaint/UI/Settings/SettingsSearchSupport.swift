@@ -134,27 +134,6 @@ enum SettingsSearchSupport {
         }
     }
 
-    static func qrScanItem(_ strings: Strings) -> SettingsSearchItem {
-        SettingsSearchItem(
-            id: .setting(.screenQR),
-            destination: ScreenCaptureTool.qr.settingsDestination,
-            title: strings.qrScanName,
-            icon: ScreenCaptureTool.qr.systemImageName,
-            keywords: [strings.qrScanCaption],
-            feature: .screenOCR)
-    }
-
-    static func scrollingScreenshotItem(language: AppLanguage) -> SettingsSearchItem {
-        let strings = FeatureStrings.screenshot(language)
-        return SettingsSearchItem(
-            id: .setting(.screenshotScrolling),
-            destination: ScreenCaptureTool.scrolling.settingsDestination,
-            title: strings.scrollingCaptureTitle,
-            icon: ScreenCaptureTool.scrolling.systemImageName,
-            keywords: [strings.scrollingAutoScrollToggle],
-            feature: .screenshot)
-    }
-
     static func keyboardBrightnessShortcutItem(language: AppLanguage) -> SettingsSearchItem {
         let brightness = FeatureStrings.brightness(language)
         return SettingsSearchItem(
@@ -385,25 +364,13 @@ enum SettingsSearchSupport {
     static func screenCaptureFeatureKeywords(_ strings: Strings,
                                               language: AppLanguage)
         -> [(feature: AppFeature, titles: [String])] {
-        let screenshot = FeatureStrings.screenshot(language)
         let recorder = FeatureStrings.recorder(language)
         return [
-            (.screenshot, [screenshot.pageTitle, screenshot.freezeToggle,
-                           screenshot.highlightWindowsToggle, screenshot.highlightWindowsCaption,
-                           screenshot.loupeStartsOnToggle,
-                           screenshot.fullScreenShortcutTitle, screenshot.previewPositionLabel,
-                           screenshot.previewFocusToggle, screenshot.confirmationPreviewToggle,
-                           screenshot.confirmationPreviewDurationLabel,
-                           screenshot.copyImageOnlyToggle,
-                           screenshot.pinButton, screenshot.toolPixelate, screenshot.toolBlur,
-                           screenshot.toolArrow, screenshot.addToShelfToggle]),
+            (.capture, [CaptureStrings.pageTitle, CaptureStrings.shortcutsToggle, CaptureStrings.shutterSound,
+                        "Screenshot", "Text capture", "Copy text from screen"]),
             (.screenRecorder, [recorder.pageTitle, recorder.startButton,
                                recorder.systemAudioToggle, recorder.microphoneToggle,
                                recorder.qualityLabel, recorder.frameRateLabel]),
-            (.screenOCR, [strings.ocrName, strings.ocrRemoveLineBreaksToggle,
-                          strings.ocrShowCopyConfirmationToggle, strings.ocrQRToggle,
-                          strings.qrScanName, strings.ocrCaption,
-                          "OCR", "Recognize text", "Copy text", "Text recognition"]),
             (.colorPicker, [strings.colorPickerName, strings.colorPickerFormatLabel]),
         ]
     }

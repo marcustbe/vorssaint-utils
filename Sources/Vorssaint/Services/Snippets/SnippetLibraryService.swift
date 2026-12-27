@@ -231,6 +231,7 @@ final class SnippetLibraryService: ObservableObject {
                                         styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered,
                                         defer: false)
+        panel.settingsFeature = .textSnippets
         panel.title = "Vorssaint"
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true

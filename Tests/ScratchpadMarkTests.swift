@@ -223,25 +223,25 @@ enum ScratchpadMarkTests {
         func shortcut(_ key: String) -> ScratchpadFocusedShortcut.Action? {
             ScratchpadFocusedShortcut.action(charactersIgnoringModifiers: key,
                                              commandOnly: true,
-                                             canCreatePad: true,
                                              canClosePad: true)
         }
         expect(shortcut("f") == .find, "Command-F opens find")
         expect(shortcut("F") == .find, "however the shift key left it cased")
         expect(ScratchpadFocusedShortcut.action(charactersIgnoringModifiers: "f",
                                                 commandOnly: false,
-                                                canCreatePad: true,
                                                 canClosePad: true) == nil,
                "a plain f is text, not a shortcut")
         func shifted(_ key: String) -> ScratchpadFocusedShortcut.Action? {
             ScratchpadFocusedShortcut.action(charactersIgnoringModifiers: key,
                                              commandOnly: true,
                                              shift: true,
-                                             canCreatePad: true,
                                              canClosePad: true)
         }
         expect(shortcut("g") == .findNext, "Command-G finds the next match")
         expect(shifted("G") == .findPrevious, "Shift-Command-G finds the previous match")
+        expect(shifted("L") == .checklist && shifted("l") == .checklist,
+               "Shift-Command-L makes a checklist, as in Apple Notes")
+        expect(shortcut("l") == nil, "Command-L alone stays the text's")
         expect(shifted("t") == nil && shifted("w") == nil && shifted("f") == nil,
                "Shift only belongs to G, so Shift-Command-T and W stay the text's")
 
@@ -367,6 +367,129 @@ enum ScratchpadMarkTests {
                && ScratchpadSupport.taskToggleEdit(box: 2, in: "- [") == nil
                && ScratchpadSupport.taskToggleEdit(box: 40, in: "- [ ] a") == nil,
                "a box offset that no longer holds a box changes nothing")
+        // The editor's checklists: runs of task lines, foldable by a line above.
+        let listText = "Shop\n- [ ] milk\n  * [x] eggs\n- []\n\n<!-- folded -->\n- [x] pass\n- [ ] tick\n```\n- [ ] code\n```"
+        let lists = ScratchpadSupport.checklists(in: listText as NSString)
+        expect(lists.count == 2 && lists[0].items.count == 3 && lists[1].items.count == 2,
+               "consecutive task lines make one checklist; code blocks hold none")
+        expect(lists.first.map { !$0.folded && $0.done == 1 && $0.title == "milk"
+                   && (listText as NSString).substring(with: $0.items[0].marker) == "- [ ] "
+                   && (listText as NSString).substring(with: $0.items[1].marker) == "* [x] "
+                   && (listText as NSString).substring(with: $0.items[2].marker) == "- []" } == true,
+               "each item's hidden marker runs from its bullet through the box and one space")
+        if lists.count == 2 {
+            let folded = lists[1]
+            expect(folded.folded && (listText as NSString).substring(with: folded.foldedRange)
+                       == "<!-- folded -->\n- [x] pass\n- [ ] tick",
+                   "a fold line above a checklist folds the line and every item")
+            let unfolded = (listText as NSString).replacingCharacters(in: folded.foldEdit.range, with: folded.foldEdit.replacement)
+            let again = ScratchpadSupport.checklists(in: unfolded as NSString)
+            expect(again.count == 2 && !again[1].folded, "unfolding takes the fold line out")
+            let refolded = (unfolded as NSString).replacingCharacters(in: again[1].foldEdit.range, with: again[1].foldEdit.replacement)
+            expect(refolded == listText, "folding puts the fold line back above the first item")
+        }
+        expect(ScratchpadSupport.checklists(in: "<!-- folded -->\nplain\n- [ ] a" as NSString).first?.folded == false,
+               "a fold line folds only the checklist right under it")
+        expect(ScratchpadSupport.markdownPreview("<!-- folded -->\n- [ ] a").allSatisfy {
+                   !String($0.text.characters).contains("folded") },
+               "the formatted reading never shows the fold line")
+        // Folding headings and list items.
+        let outline = "# A\ntext\n\n## B\n- p\n  - c\n  - d\n- q\n\n# C\n```\n# not\n```"
+        let foldables = ScratchpadSupport.foldables(in: outline as NSString)
+        let bodies = foldables.map { (outline as NSString).substring(with: $0.blockRange) }
+        expect(bodies == ["# A\ntext\n\n## B\n- p\n  - c\n  - d\n- q", "## B\n- p\n  - c\n  - d\n- q",
+                          "- p\n  - c\n  - d", "# C\n```\n# not\n```"],
+               "a heading folds to the next heading of its level, a list item its indented lines, never a code line")
+        if let item = foldables.first(where: { (outline as NSString).substring(with: $0.line) == "- p" }) {
+            let folded = (outline as NSString).replacingCharacters(in: item.foldEdit.range, with: item.foldEdit.replacement)
+            let again = ScratchpadSupport.foldables(in: folded as NSString)
+            let foldedItem = again.first { (folded as NSString).substring(with: $0.line).hasPrefix("- p") }
+            expect(foldedItem.map { $0.folded && (folded as NSString).substring(with: $0.hiddenRange) == " <!-- folded -->\n  - c\n  - d" } == true,
+                   "a folded item hides its mark and the lines under it")
+            expect(foldedItem.map { (folded as NSString).replacingCharacters(in: $0.foldEdit.range, with: $0.foldEdit.replacement) } == outline,
+                   "unfolding takes the mark off again")
+            expect(!ScratchpadSupport.markdownPreview(folded).contains { String($0.text.characters).contains("folded") },
+                   "the formatted reading never shows a fold mark")
+        }
+        func moving(_ text: String, _ line: Int, to target: Int) -> String? {
+            let ns = text as NSString
+            var start = 0
+            for _ in 0..<line { start = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0))) }
+            let block = ns.lineRange(for: NSRange(location: start, length: 0))
+            var at = 0
+            for _ in 0..<target { at = min(ns.length, NSMaxRange(ns.lineRange(for: NSRange(location: at, length: 0)))) }
+            guard let edit = ScratchpadSupport.moveLinesEdit(in: text, block: block, to: at) else { return nil }
+            return ns.replacingCharacters(in: edit.range, with: edit.replacement)
+        }
+        expect(moving("a\nb\nc", 2, to: 0) == "c\na\nb" && moving("a\nb\nc", 0, to: 3) == "b\nc\na"
+               && moving("a\nb\nc\n", 0, to: 4) == "b\nc\na\n" && moving("a\nb\nc", 1, to: 1) == nil
+               && moving("a\nb\nc", 1, to: 2) == nil,
+               "moving a line puts it before the target line or at the end, and onto itself changes nothing")
+        if let edit = ScratchpadSupport.moveLinesEdit(in: "a\nb\nc\nd", block: NSRange(location: 2, length: 4), to: 0) {
+            expect(("a\nb\nc\nd" as NSString).replacingCharacters(in: edit.range, with: edit.replacement) == "b\nc\na\nd" && edit.moved == 0,
+                   "a block of lines moves together and says where it landed")
+        } else {
+            expect(false, "a block of lines moves together")
+        }
+        // Shift-Return: a line break inside the block.
+        func softBreak(_ text: String, at caret: Int) -> String {
+            let edit = ScratchpadSupport.softBreakEdit(in: text, selection: NSRange(location: caret, length: 0))
+            return (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
+        expect(softBreak("hello", at: 5) == "hello  \n" && softBreak("hello ", at: 6) == "hello  \n"
+               && softBreak("- [ ] milk", at: 10) == "- [ ] milk  \n      " && softBreak("  - a", at: 5) == "  - a  \n    ",
+               "Shift-Return ends the line in two spaces and lines the next up under a list item's words")
+        expect(ScratchpadSupport.endsInSoftBreak("a  ") && ScratchpadSupport.endsInSoftBreak("a\\")
+               && !ScratchpadSupport.endsInSoftBreak("a ") && !ScratchpadSupport.endsInSoftBreak("a\\\\"),
+               "two trailing spaces or a backslash keep the next line in the block")
+        let afterSoft = "- [ ] Script  \n      for the CTA"
+        let returned = ScratchpadSupport.returnEdit(in: afterSoft, selection: NSRange(location: (afterSoft as NSString).length, length: 0))
+        expect(returned.replacement == "\n- [ ] ", "Return after the rest of an item opens the next item")
+        let continued = "- [ ] milk  \n      oat\n- [x] eggs"
+        let continuedLists = ScratchpadSupport.checklists(in: continued as NSString)
+        expect(continuedLists.count == 1 && continuedLists[0].items.count == 2
+               && continuedLists[0].end == (continued as NSString).length,
+               "the rest of an item after Shift-Return keeps its checklist together")
+        expect(ScratchpadSupport.foldables(in: "- a  \n  more" as NSString).isEmpty,
+               "the rest of an item after Shift-Return is not a child to fold")
+        // A task item folds the lines indented under it, and rows dropped
+        // onto it nest there.
+        let toggleTask = "- [ ] To do\n      note\n- [ ] Next"
+        expect(ScratchpadSupport.foldables(in: toggleTask as NSString).map { (toggleTask as NSString).substring(with: $0.blockRange) }
+                   == ["- [ ] To do\n      note"],
+               "a checklist item folds the lines indented under it")
+        let emptyToggle = "- [ ] To do\n      \n- [ ] Next"
+        expect(ScratchpadSupport.foldables(in: emptyToggle as NSString).map { (emptyToggle as NSString).substring(with: $0.blockRange) }
+                   == ["- [ ] To do\n      "],
+               "an open item keeps its empty indented line as its own, to write in")
+        expect(ScratchpadSupport.foldables(in: "- [ ] To do\n\n- [ ] Next" as NSString).isEmpty,
+               "an empty line with no indent is not an item's")
+        if let move = ScratchpadSupport.moveLinesEdit(in: "- [ ] To do\n- [ ] Next\nText I drag\n  sub", block: NSRange(location: 23, length: 17),
+                                                      to: 12, indentedBy: "      ") {
+            let moved = ("- [ ] To do\n- [ ] Next\nText I drag\n  sub" as NSString).replacingCharacters(in: move.range, with: move.replacement)
+            expect(moved == "- [ ] To do\n      Text I drag\n        sub\n- [ ] Next",
+                   "lines dropped onto an item nest under it, keeping their own indents")
+        } else {
+            expect(false, "lines dropped onto an item move")
+        }
+        let held = "- [ ] Item\n      child\nEnd"
+        if let move = ScratchpadSupport.moveLinesEdit(in: held, block: NSRange(location: 11, length: 12), to: (held as NSString).length,
+                                                      leaving: "      ") {
+            let moved = (held as NSString).replacingCharacters(in: move.range, with: move.replacement)
+            expect(moved == "- [ ] Item\n      \nEnd\n      child",
+                   "dragging all an open item holds out leaves its empty line: \(moved.debugDescription)")
+            expect((moved as NSString).substring(from: move.moved) == "      child", "and the moved line is found where it went")
+        } else {
+            expect(false, "lines dragged out of an item move")
+        }
+        if let move = ScratchpadSupport.moveLinesEdit(in: "Top\n- [ ] Item\n      child", block: NSRange(location: 15, length: 11), to: 0,
+                                                      leaving: "      ") {
+            let moved = ("Top\n- [ ] Item\n      child" as NSString).replacingCharacters(in: move.range, with: move.replacement)
+            expect(moved == "      child\nTop\n- [ ] Item\n      " && move.moved == 0,
+                   "dragged up, the empty line stays in the item too: \(moved.debugDescription)")
+        } else {
+            expect(false, "lines dragged up out of an item move")
+        }
         let toggled = clickingTask(0, in: "- [ ] a\n- [ ] b") ?? ""
         expect(clickingTask(0, in: toggled) == "- [ ] a\n- [ ] b",
                "toggling twice restores the text")

@@ -36,9 +36,9 @@ struct MonitorPanelConfig: View {
     @AppStorage(DefaultsKey.monitorShowDisk) private var showDisk = true
     @AppStorage(DefaultsKey.monitorDiskUsage) private var diskUsage = true
     @AppStorage(DefaultsKey.monitorDiskActivity) private var diskActivity = true
-    @AppStorage(DefaultsKey.monitorDiskSMART) private var diskSMART = true
+    @AppStorage(DefaultsKey.monitorDiskSMART) private var diskSMART = false
     @AppStorage(DefaultsKey.monitorDiskProtection) private var diskProtection = true
-    @AppStorage(DefaultsKey.monitorDiskTools) private var diskTools = true
+    @AppStorage(DefaultsKey.monitorDiskTools) private var diskTools = false
 
     @AppStorage(DefaultsKey.monitorShowPower) private var showPower = true
     @AppStorage(DefaultsKey.monitorPwrSystem) private var pwrSystem = true

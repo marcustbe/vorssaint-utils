@@ -1287,6 +1287,7 @@ extension AppFeature {
         case .soundOutputSwitcher: return s.soundOutputSwitcherTitle
         case .audioPriority: return hub.titleAudioPriority
         case .micMute: return s.micMuteName
+        case .boothMic: return BoothStrings.pageTitle
         case .musicBlock: return hub.titleMusicBlock
         case .keepAwake: return s.keepAwakeTitle
         case .brightness: return FeatureStrings.brightness(language).pageTitle
@@ -1296,8 +1297,7 @@ extension AppFeature {
         case .quickToggles: return FeatureStrings.quickToggles(language).pageTitle
         case .quitApps: return s.quitAppsName
         case .colorPicker: return s.colorPickerName
-        case .screenOCR: return s.ocrName
-        case .screenshot: return FeatureStrings.screenshot(language).pageTitle
+        case .capture: return CaptureStrings.pageTitle
         case .screenRecorder: return FeatureStrings.recorder(language).pageTitle
         case .cameraPreview: return FeatureStrings.cameraPreview(language).pageTitle
         case .wallpaper: return FeatureStrings.wallpaper(language).pageTitle
@@ -1315,9 +1315,19 @@ extension AppFeature {
         case .notchMascot: return FeatureStrings.notchMascot(language).title
         case .notch: return FeatureStrings.notch(language).title
         case .radialMenu: return FeatureStrings.radialMenu(language).pageTitle
+        case .appRing: return FeatureStrings.appRing(language).pageTitle
+        case .altTab: return FeatureStrings.altTab(language).pageTitle
+        case .trackpadToggle: return FeatureStrings.trackpadToggle(language).pageTitle
+        case .trackpadFlip: return FeatureStrings.trackpadFlip(language).pageTitle
+        case .sideButtonScroll: return FeatureStrings.sideButtonScroll(language).title
+        case .audioDownload: return FeatureStrings.audioDownload(language).pageTitle
         case .scratchpad: return FeatureStrings.scratchpad(language).pageTitle
         case .commandBar: return FeatureStrings.commandBar(language).pageTitle
         case .cleaningMode: return s.cleaningMenuItem
+        case .screenOff: return FeatureStrings.quickToggles(language).displayOffTitle
+        case .emojiPicker: return FeatureStrings.emojiPicker(language).pageTitle
+        case .teleprompter: return FeatureStrings.teleprompter(language).pageTitle
+        case .terminal: return FeatureStrings.terminal(language).pageTitle
         case .mediaTools: return s.mediaName
         case .cleaner: return s.cleanerName
         case .uninstaller: return s.uninstallerName
@@ -1375,6 +1385,7 @@ extension AppFeature {
         case .soundOutputSwitcher: return hub.descSoundOutputSwitcher
         case .audioPriority: return hub.descAudioPriority
         case .micMute: return hub.descMicMute
+        case .boothMic: return BoothStrings.hubDescription
         case .musicBlock: return hub.descMusicBlock
         case .keepAwake: return hub.descKeepAwake
         case .brightness: return FeatureStrings.brightness(L10n.shared.language).hubDescription
@@ -1384,8 +1395,7 @@ extension AppFeature {
         case .quickToggles: return FeatureStrings.quickToggles(L10n.shared.language).hubDescription
         case .quitApps: return L10n.shared.s.quitAppsCaption
         case .colorPicker: return hub.descColorPicker
-        case .screenOCR: return hub.descScreenOCR
-        case .screenshot: return FeatureStrings.screenshot(L10n.shared.language).hubDescription
+        case .capture: return CaptureStrings.hubDescription
         case .screenRecorder: return FeatureStrings.recorder(L10n.shared.language).hubDescription
         case .cameraPreview: return FeatureStrings.cameraPreview(L10n.shared.language).hubDescription
         case .wallpaper: return FeatureStrings.wallpaper(L10n.shared.language).hubDescription
@@ -1403,9 +1413,19 @@ extension AppFeature {
         case .notchMascot: return FeatureStrings.notchMascot(L10n.shared.language).hubDescription
         case .notch: return FeatureStrings.notch(L10n.shared.language).description
         case .radialMenu: return FeatureStrings.radialMenu(L10n.shared.language).hubDescription
+        case .appRing: return FeatureStrings.appRing(L10n.shared.language).hubDescription
+        case .altTab: return FeatureStrings.altTab(L10n.shared.language).hubDescription
+        case .trackpadToggle: return FeatureStrings.trackpadToggle(L10n.shared.language).hubDescription
+        case .trackpadFlip: return FeatureStrings.trackpadFlip(L10n.shared.language).hubDescription
+        case .sideButtonScroll: return FeatureStrings.sideButtonScroll(L10n.shared.language).caption
+        case .audioDownload: return FeatureStrings.audioDownload(L10n.shared.language).hubDescription
         case .scratchpad: return FeatureStrings.scratchpad(L10n.shared.language).hubDescription
         case .commandBar: return FeatureStrings.commandBar(L10n.shared.language).hubDescription
         case .cleaningMode: return hub.descCleaningMode
+        case .screenOff: return FeatureStrings.quickToggles(L10n.shared.language).displayOffCaption
+        case .emojiPicker: return FeatureStrings.emojiPicker(L10n.shared.language).hubDescription
+        case .teleprompter: return FeatureStrings.teleprompter(L10n.shared.language).hubDescription
+        case .terminal: return FeatureStrings.terminal(L10n.shared.language).hubDescription
         case .mediaTools: return hub.descMediaTools
         case .cleaner:
             let description = hub.descCleaner

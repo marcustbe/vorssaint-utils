@@ -12,11 +12,10 @@ struct ShortcutsSettings: View {
     @ObservedObject private var superKey = SuperKeyService.shared
     @ObservedObject private var router = SettingsRouter.shared
     @AppStorage(DefaultsKey.keyboardBrightnessShortcutsEnabled) private var keyboardBrightnessShortcutsEnabled = false
-    @AppStorage(DefaultsKey.commandBarDisabledSources) private var commandBarDisabledSources = ""
     @AppStorage(DefaultsKey.keepAwakeShortcut) private var keepAwakeShortcut = GlobalShortcut.keepAwakeDefault.storageValue
     @AppStorage(DefaultsKey.snippetLibraryShortcut) private var snippetLibraryShortcut = GlobalShortcut.snippetLibraryDefault.storageValue
     /// Keyed by group too: brightness has a row in two groups, and each opens on its own.
-    @State private var expandedFeatures: [FeatureGroup: Set<AppFeature>] = [.tools: [.screenshot]]
+    @State private var expandedFeatures: [FeatureGroup: Set<AppFeature>] = [.tools: [.capture]]
     @State private var showsAppShortcuts = false
 
     private var text: ShortcutSettingsStrings { FeatureStrings.shortcuts(l10n.language) }
@@ -50,7 +49,7 @@ struct ShortcutsSettings: View {
             ForEach(visibleGroups, id: \.self) { group in
                 Section(groupTitle(group)) {
                     ForEach(featuresWithShortcuts(in: group), id: \.self) { feature in
-                        if feature == .screenshot {
+                        if feature == .capture {
                             captureGroupRows
                         } else {
                             featureRows(feature, in: group)
@@ -83,9 +82,9 @@ struct ShortcutsSettings: View {
 
     private func featuresWithShortcuts(in group: FeatureGroup) -> [AppFeature] {
         AppFeature.allCases.filter { feature in
-            // The screenshot slot anchors the combined capture group; the
-            // other capture tools render inside it instead of on their own.
-            if feature == .screenshot { return group == .tools && !captureRoles.isEmpty }
+            // Capture's slot anchors the combined capture group; the other
+            // capture tools render inside it instead of on their own.
+            if feature == .capture { return group == .tools && !captureRoles.isEmpty }
             if GlobalShortcutRole.captureFeatures.contains(feature) { return false }
             if feature == .windowLayout {
                 return group == .windowsDock && feature.isAvailable
@@ -101,11 +100,11 @@ struct ShortcutsSettings: View {
         let roles = captureRoles
         disclosureHeader(
             title: FeatureStrings.screenshot(l10n.language).screenCaptureTitle,
-            symbolName: AppFeature.screenshot.symbolName,
-            isActive: featureHasActiveShortcut(.screenshot, roles: roles),
+            symbolName: AppFeature.capture.symbolName,
+            isActive: featureHasActiveShortcut(.capture, roles: roles),
             count: roles.count,
-            isExpanded: expansionBinding(for: .screenshot, in: .tools))
-        if expandedFeatures[.tools, default: []].contains(.screenshot) {
+            isExpanded: expansionBinding(for: .capture, in: .tools))
+        if expandedFeatures[.tools, default: []].contains(.capture) {
             ForEach(roles) { role in
                 roleRow(role, showsFeatureContext: false)
                     .disclosureIndent()
@@ -218,11 +217,7 @@ struct ShortcutsSettings: View {
     }
 
     private func symbolName(for role: GlobalShortcutRole) -> String {
-        switch role {
-        case .screenshotScrolling: return ScreenCaptureTool.scrolling.systemImageName
-        case .screenQR: return ScreenCaptureTool.qr.systemImageName
-        default: return role.isKeyboardBrightness ? "keyboard" : role.feature.symbolName
-        }
+        role.isKeyboardBrightness ? "keyboard" : role.feature.symbolName
     }
 
     private func roleRow(_ role: GlobalShortcutRole,
@@ -230,7 +225,9 @@ struct ShortcutsSettings: View {
                          reservesClearButtonSpace: Bool = false) -> some View {
         let title = role.title(l10n.s)
         let featureTitle = role.feature.hubTitle(l10n.s, hub: hub)
-        let active = shortcutIsActive(role)
+        let active = hasAssignedShortcut(role) && role.requiredEnableKeys.allSatisfy {
+            UserDefaults.standard.bool(forKey: $0)
+        }
         return ShortcutPreferenceRow(
             role: role,
             isEnabled: !role.isKeyboardBrightness || keyboardBrightnessShortcutsEnabled,
@@ -272,18 +269,20 @@ struct ShortcutsSettings: View {
            WindowLayoutAction.shortcutActions.contains(where: { $0.savedShortcut != nil }) {
             return true
         }
-        return roles.contains(where: shortcutIsActive)
+        return roles.contains { role in
+            hasAssignedShortcut(role)
+                && role.requiredEnableKeys.allSatisfy { UserDefaults.standard.bool(forKey: $0) }
+        }
     }
 
-    private func shortcutIsActive(_ role: GlobalShortcutRole) -> Bool {
-        role.isActive(storedValue: { key in
+    private func hasAssignedShortcut(_ role: GlobalShortcutRole) -> Bool {
+        role.assignedShortcut(storedValue: { key in
             switch key {
             case DefaultsKey.keepAwakeShortcut: return keepAwakeShortcut
             case DefaultsKey.snippetLibraryShortcut: return snippetLibraryShortcut
-            case DefaultsKey.commandBarDisabledSources: return commandBarDisabledSources
             default: return UserDefaults.standard.string(forKey: key)
             }
-        })
+        }) != nil
     }
 
     private func groupTitle(_ group: FeatureGroup) -> String {
@@ -367,6 +366,8 @@ private struct CentralWindowLayoutShortcutRow: View {
     @State private var errorText: String?
     @State private var isRecording = false
     @State private var pendingTakeOver: GlobalShortcut?
+    @State private var pendingHandOver: ShortcutHandOver?
+    @State private var noticeText: String?
 
     init(action: WindowLayoutAction,
          shortcutsEnabled: Bool,
@@ -414,6 +415,8 @@ private struct CentralWindowLayoutShortcutRow: View {
                                 if recording {
                                     errorText = nil
                                     pendingTakeOver = nil
+                                    noticeText = nil
+                                    pendingHandOver = nil
                                 }
                             },
                             invalidAction: { errorText = l10n.s.shortcutInvalid },
@@ -457,11 +460,18 @@ private struct CentralWindowLayoutShortcutRow: View {
                 Text(ShortcutRecordingCaption.text(l10n.s, canClear: true))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if let noticeText {
+                Text(noticeText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if let pendingTakeOver {
                 SystemShortcutTakeOverOffer(
                     shortcut: pendingTakeOver,
                     onAccept: {
+                        pendingHandOver?.apply()
+                        noticeText = pendingHandOver?.notice
+                        pendingHandOver = nil
                         rawValue = pendingTakeOver.storageValue
                         SystemShortcutTakeover.setTakeOver(action.shortcutKey, true)
                         self.pendingTakeOver = nil
@@ -469,12 +479,13 @@ private struct CentralWindowLayoutShortcutRow: View {
                     },
                     onDismiss: {
                         self.pendingTakeOver = nil
+                        pendingHandOver = nil
                         errorText = String(format: l10n.s.shortcutConflictFormat, "macOS")
                     }
                 )
             }
         }
-        .onChange(of: l10n.language) { _, _ in errorText = nil }
+        .onChange(of: l10n.language) { _, _ in errorText = nil; noticeText = nil }
     }
 
     private var shortcut: GlobalShortcut? {
@@ -502,15 +513,19 @@ private struct CentralWindowLayoutShortcutRow: View {
     }
 
     private func save(_ shortcut: GlobalShortcut) {
-        if let conflict = GlobalShortcutRole.conflict(for: shortcut,
-                                                      excluding: nil,
-                                                      includeInactive: true) {
-            errorText = String(format: l10n.s.shortcutConflictFormat, conflict.title(l10n.s))
-            return
-        }
-        if let conflict = WindowLayoutService.shared.shortcutConflictTitle(shortcut,
-                                                                           excluding: action) {
-            errorText = String(format: l10n.s.shortcutConflictFormat, conflict)
+        noticeText = nil
+        // A combination another Vorssaint shortcut holds moves here instead
+        // of being refused; nothing is written until the save goes through.
+        let handOver: ShortcutHandOver?
+        switch ShortcutHandOver.plan(for: shortcut,
+                                     recordingFor: .windowAction(action),
+                                     previous: self.shortcut,
+                                     previousIsTakenOver: SystemShortcutTakeover.isTakenOver(action.shortcutKey),
+                                     includeInactiveRoles: true) {
+        case .free: handOver = nil
+        case .handOver(let plan): handOver = plan
+        case .blocked(let owner):
+            errorText = String(format: l10n.s.shortcutConflictFormat, owner)
             return
         }
         // The offer is the last word on a combination: every other check has
@@ -522,9 +537,12 @@ private struct CentralWindowLayoutShortcutRow: View {
             current: GlobalShortcut(storageValue: rawValue)) {
         case .offer:
             pendingTakeOver = shortcut
+            pendingHandOver = handOver
             errorText = nil
             return
         case .save(let clearTakeOver):
+            handOver?.apply()
+            noticeText = handOver?.notice
             rawValue = shortcut.storageValue
             errorText = nil
             if clearTakeOver { SystemShortcutTakeover.setTakeOver(action.shortcutKey, false) }

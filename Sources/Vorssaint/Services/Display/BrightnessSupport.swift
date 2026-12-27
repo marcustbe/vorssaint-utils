@@ -58,6 +58,9 @@ enum BrightnessSupport {
         pending ?? probed
     }
 
+    /// VCP code for the display's power mode (1 on, 4 DPM off).
+    static let powerModeCode: UInt8 = 0xD6
+
     /// Only backlight readings and successful hardware writes belong here.
     /// Gamma and extended slider levels have a different scale. All state dies
     /// with the brightness session, including the history of serial collisions.
@@ -831,6 +834,30 @@ enum BrightnessSupport {
         return target
     }
 
+    /// The display the active app's front window sits on, the one the person
+    /// is working in, for keys that follow focus. `windows` is the window
+    /// server's on-screen list, front to back, and the window's display is the
+    /// one holding most of it. Nil when the app shows no normal window, as
+    /// after a click on the desktop, and the pointer decides instead.
+    static func focusedWindowDisplay(in windows: [[String: Any]], activePID: pid_t,
+                                     displays: [UInt32: CGRect]) -> UInt32? {
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == activePID,
+                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  let bounds = WindowServerSupport.bounds(from: window),
+                  bounds.width >= 80, bounds.height >= 80 else { continue }
+            let covered = displays.map { id, frame -> (id: UInt32, area: CGFloat) in
+                let overlap = frame.intersection(bounds)
+                return (id, overlap.isNull ? 0 : overlap.width * overlap.height)
+            }
+            guard let best = covered.max(by: { $0.area < $1.area || ($0.area == $1.area && $0.id > $1.id) }),
+                  best.area > 0 else { continue }
+            return best.id
+        }
+        return nil
+    }
+
     /// Every key path moves a 0...1 level and clamps it the same way, whether
     /// the level is a backlight or a monitor's speakers.
     static func steppedLevel(_ current: Double, delta: Double) -> Double {
@@ -913,21 +940,23 @@ enum BrightnessSupport {
     }
 
     /// Whether this app shows a brightness change in place of the system:
-    /// with its overlay when that option is on, or in the island while the
-    /// island shows notices. An island hidden until hover or away in full
-    /// screen shows none, so the key keeps the system's own feedback rather
-    /// than bringing back the overlay its option turned off.
-    static func overlayReplacesNative(overlayEnabled: Bool, islandRoutes: Bool,
-                                      islandShowsNotices: Bool) -> Bool {
-        overlayEnabled || (islandRoutes && islandShowsNotices)
+    /// only in the island while the island shows notices. The overlay never
+    /// does; the built-in panel keeps the system's own indicator and the
+    /// overlay shows only on the other displays. An island hidden until hover
+    /// or away in full screen shows none, so the key keeps the system's own
+    /// feedback.
+    static func overlayReplacesNative(islandRoutes: Bool, islandShowsNotices: Bool) -> Bool {
+        islandRoutes && islandShowsNotices
     }
 
-    /// Sixteen segments match the system brightness steps. A non-zero value
-    /// keeps at least one segment visible while exact zero stays empty.
-    static func filledBrightnessSegments(_ brightness: Double) -> Int {
+    /// Width of the overlay's filled bar. A non-zero value keeps at least a
+    /// dot of fill visible while exact zero stays empty.
+    static func brightnessFillWidth(_ brightness: Double, trackWidth: CGFloat,
+                                    minimum: CGFloat) -> CGFloat {
+        guard brightness.isFinite, trackWidth > 0 else { return 0 }
         let clamped = min(max(brightness, 0), 1)
         guard clamped > 0 else { return 0 }
-        return min(Int((clamped * 16).rounded(.up)), 16)
+        return min(max(trackWidth * clamped, minimum), trackWidth)
     }
 
     /// Whole percentage used by the brightness overlay.

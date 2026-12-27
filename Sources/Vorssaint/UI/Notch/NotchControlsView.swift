@@ -97,7 +97,7 @@ struct NotchControlsView: View {
         case .microphone: NotchMicButton()
         case .screenshot:
             NotchActionTile(symbol: item.symbol, title: item.title(l10n)) {
-                service.perform { ScreenshotService.shared.capture() }
+                service.perform { CaptureService.shared.capture(.region) }
             }
         case .recording: NotchRecorderButton(service: service)
         case .speedTest:

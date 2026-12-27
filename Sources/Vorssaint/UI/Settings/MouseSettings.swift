@@ -44,6 +44,7 @@ struct MouseSettings: View {
     @AppStorage(DefaultsKey.mouseNavigationEnabled) private var mouseNavigationEnabled = false
     @AppStorage(DefaultsKey.mouseButtonShortcutsEnabled) private var mouseButtonShortcutsEnabled = false
     @AppStorage(DefaultsKey.mouseSpacesGestureEnabled) private var spacesEnabled = false
+    @AppStorage(DefaultsKey.sideButtonScrollEnabled) private var sideButtonScrollEnabled = true
     @AppStorage(DefaultsKey.middleClickEnabled) private var middleClickEnabled = false
     @AppStorage(DefaultsKey.middleClickTapFingers) private var middleClickTapFingers = 0
     @AppStorage(DefaultsKey.mouseClickDebounceEnabled) private var mouseClickDebounceEnabled = false
@@ -90,6 +91,10 @@ struct MouseSettings: View {
                     linearScrollCard
                         .settingsSectionAnchor(.linearScroll, cornerRadius: 16)
                 }
+                if AppFeature.sideButtonScroll.isAvailable {
+                    sideButtonScrollCard
+                        .settingsSectionAnchor(.sideButtonScroll, cornerRadius: 16)
+                }
                 if AppFeature.scrollSpeed.isAvailable {
                     scrollSpeedCard
                         .settingsSectionAnchor(.scrollSpeed, cornerRadius: 16)
@@ -133,7 +138,7 @@ struct MouseSettings: View {
 
     /// The mouse features on this page, in page order, for the legend.
     private var legendFeatures: [AppFeature] {
-        [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration,
+        [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .sideButtonScroll, .mouseAcceleration,
          .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce, .middleClick]
             .filter(\.isAvailable)
     }
@@ -148,6 +153,7 @@ struct MouseSettings: View {
         case .focusFollowsMouse: return focusFollowsMouseEnabled
         case .smoothScroll: return smoothScrollEnabled
         case .linearScroll: return linearScrollEnabled
+        case .sideButtonScroll: return sideButtonScrollEnabled
         case .scrollSpeed: return scrollSpeedEnabled
         case .mouseAcceleration: return mouseAccelerationDisabled
         case .mouseNavigation: return mouseNavigationEnabled
@@ -438,6 +444,20 @@ struct MouseSettings: View {
         }
     }
 
+    private var sideButtonScrollCard: some View {
+        let text = FeatureStrings.sideButtonScroll(l10n.language)
+        return SettingsCard {
+            SettingsRow(symbol: AppFeature.sideButtonScroll.symbolName, title: text.title, caption: text.caption) {
+                Toggle(text.title, isOn: $sideButtonScrollEnabled)
+                    .labelsHidden()
+                    .onChange(of: sideButtonScrollEnabled) { _, enabled in
+                        SideButtonScrollService.shared.syncWithPreferences()
+                        if enabled { permissions.requestAccessibility() }
+                    }
+            }
+        }
+    }
+
     // MARK: - Modifier-held scroll speed
 
     private var scrollSpeedCard: some View {
@@ -645,6 +665,7 @@ struct MouseSettings: View {
                 && AppFeature.mouseButtonShortcuts.isAvailable)
             || (mouseClickDebounceEnabled && AppFeature.mouseClickDebounce.isAvailable)
             || (middleClickEnabled && AppFeature.middleClick.isAvailable)
+            || (sideButtonScrollEnabled && AppFeature.sideButtonScroll.isAvailable)
         return anyEngaged && !permissions.accessibility
     }
 

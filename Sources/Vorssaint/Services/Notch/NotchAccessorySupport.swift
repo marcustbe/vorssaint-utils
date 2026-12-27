@@ -4,8 +4,16 @@
 import Foundation
 
 enum NotchAccessorySupport {
-    static let lowThreshold = 20
-    static let recoveryThreshold = 25
+    /// Warnings fire once at each step on the way down, highest first.
+    static let lowThresholds = [10, 1]
+    /// A step warns again only after a reading this far above it.
+    static let rearmMargin = 5
+    static var recoveryThreshold: Int { lowThresholds[0] + rearmMargin }
+
+    /// How many warning steps a reading has reached.
+    static func lowSteps(_ percent: Int) -> Int {
+        lowThresholds.filter { percent <= $0 }.count
+    }
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.notchAccessories.isAvailable(in: defaults)
             && AppFeature.monitorPower.isAvailable(in: defaults)
@@ -73,9 +81,10 @@ enum NotchAccessorySupport {
 }
 
 /// Missing telemetry is not a disconnection or a recharge. A low episode
-/// survives both, until an actual reading reaches the recovery threshold.
+/// survives both; each step rearms only once an actual reading climbs
+/// `rearmMargin` above it.
 struct NotchAccessoryBatteryState {
-    private var lowEpisodes: [String: Bool] = [:]
+    private var lowEpisodes: [String: Int] = [:]
     private var insertionOrder: [String] = []
     private var lastObservation: [String: TimeInterval] = [:]
 
@@ -99,8 +108,8 @@ struct NotchAccessoryBatteryState {
         var alerts: [PeripheralBatteryDevice] = []
         for device in devices where (0...100).contains(device.percent) {
             let key = NotchAccessorySupport.identity(device)
-            guard let low = lowEpisodes[key] else {
-                lowEpisodes[key] = device.percent <= NotchAccessorySupport.lowThreshold
+            guard var steps = lowEpisodes[key] else {
+                lowEpisodes[key] = NotchAccessorySupport.lowSteps(device.percent)
                 insertionOrder.append(key)
                 if insertionOrder.count > 128 {
                     let oldest = insertionOrder.removeFirst()
@@ -109,12 +118,16 @@ struct NotchAccessoryBatteryState {
                 }
                 continue
             }
-            if device.percent >= NotchAccessorySupport.recoveryThreshold {
-                lowEpisodes[key] = false
-            } else if device.percent <= NotchAccessorySupport.lowThreshold, !low {
-                lowEpisodes[key] = true
+            let thresholds = NotchAccessorySupport.lowThresholds
+            while steps > 0, device.percent >= thresholds[steps - 1] + NotchAccessorySupport.rearmMargin {
+                steps -= 1
+            }
+            let reached = NotchAccessorySupport.lowSteps(device.percent)
+            if reached > steps {
+                steps = reached
                 alerts.append(device)
             }
+            lowEpisodes[key] = steps
         }
         return PeripheralBatterySupport.sorted(alerts)
     }

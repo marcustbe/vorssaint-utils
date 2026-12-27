@@ -37,6 +37,7 @@ enum NotchCompactTests {
         var presentationWindow: NSWindow?
         @Published var scratchpadCloseSerial = 0
         @Published var scratchpadFindSerial = 0
+        @Published var scratchpadChecklistSerial = 0
         var scratchpadFindAction = NSTextFinder.Action.showFindInterface
         var contentSize = CGSize(width: 304, height: 122)
         var selected = NotchModule.controls
@@ -72,7 +73,6 @@ enum NotchCompactTests {
         @Published var pads: [ScratchpadPad] = []
         @Published var selectedPadID: UUID?
         @Published var saveFailed = false
-        var canCreatePad: Bool { true }
         var canClosePad: Bool { false }
         var selectedPadName: String { "pad" }
         var panel: NSPanel?
@@ -194,6 +194,9 @@ enum NotchCompactTests {
     final class Floating {
         var panel: Window? = Window()
         var textView: TextView? = TextView()
+        /// Puts the caret back where the pad was left; counted here.
+        var restores = 0
+        func restorePosition() { restores += 1 }
     }
     final class Embedded {
         class Handle { var view: TextView? = TextView() }

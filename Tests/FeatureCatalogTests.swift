@@ -384,6 +384,163 @@ enum FeatureCatalogTests {
         }
         MusicLaunchBlockerContract.run(suite)
 
+        // MARK: App Ring geometry and storage
+
+        suite.expect(AppRingSupport.index(dx: 0, dy: 4, count: 8) == nil, "the ring's dead zone picks nothing")
+        suite.expect(AppRingSupport.index(dx: 0, dy: 100, count: 8) == 0, "straight up picks the first app")
+        suite.expect(AppRingSupport.index(dx: 100, dy: 0, count: 8) == 2, "right picks the app a quarter round")
+        suite.expect(AppRingSupport.index(dx: 0, dy: -100, count: 8) == 4, "down picks the app opposite the first")
+        suite.expect(AppRingSupport.index(dx: -100, dy: 1, count: 8) == 6, "left picks three quarters round")
+        suite.expect(AppRingSupport.index(dx: -5, dy: 100, count: 8) == 0, "just left of the top still wraps to the first")
+        suite.expect(AppRingSupport.index(dx: 0, dy: AppRingSupport.outerRadius(for: 8) + 80, count: 8) == 0,
+                     "past the ring's edge still picks that slice")
+        suite.expect(AppRingSupport.index(dx: 0, dy: 8, count: 8) == 0, "just outside the small dead zone picks")
+        suite.expect(AppRingSupport.decode("a, b,,a,c") == ["a", "b", "c"], "ring storage drops blanks and repeats")
+        suite.expect(AppRingSupport.decode((0..<15).map { "app\($0)" }.joined(separator: ",")).count == 10,
+                     "the ring holds ten apps")
+        suite.expect(AppRingTrigger.option.isHeldAlone(.maskAlternate), "Option alone arms the ring")
+        suite.expect(!AppRingTrigger.option.isHeldAlone([.maskAlternate, .maskCommand]),
+                     "Option with Command is a shortcut, not the ring")
+        suite.expect(!AppRingTrigger.rightOption.isHeldAlone(CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20)),
+                     "left Option doesn't arm a right-Option ring")
+        suite.expect(AppRingTrigger.rightOption.isHeldAlone(CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)),
+                     "right Option arms a right-Option ring")
+        suite.expect(AppRingTrigger.fn.isHeldAlone(.maskSecondaryFn), "fn alone arms an fn ring")
+        suite.expect(!AppRingTrigger.fn.isHeldAlone([.maskSecondaryFn, .maskControl]), "fn with Control is a shortcut")
+        suite.expect(!AppRingTrigger.fn.isHeld([]), "fn let go ends the ring")
+
+        // MARK: Trackpad toggle and audio download
+
+        let trackpadEntry: [String: Any] = ["identifiers": ["is_pointing_device": true,
+                                                            "is_built_in_pointing_device": true]]
+        let mouseEntry: [String: Any] = ["identifiers": ["vendor_id": 1133, "is_pointing_device": true]]
+        suite.expect(TrackpadToggleSupport.isBuiltInTrackpad(trackpadEntry), "the built-in trackpad entry is recognised")
+        suite.expect(!TrackpadToggleSupport.isBuiltInTrackpad(mouseEntry), "a USB mouse is left alone")
+        let karabiner: [String: Any] = ["profiles": [["name": "A"],
+                                                     ["name": "B", "selected": true,
+                                                      "devices": [mouseEntry, trackpadEntry]]]]
+        suite.expect(TrackpadToggleSupport.selectedProfileIndex(karabiner) == 1, "the selected profile is edited")
+        if let off = TrackpadToggleSupport.disabling(karabiner, profileIndex: 1) {
+            let devices = ((off.config["profiles"] as? [[String: Any]])?[1]["devices"] as? [[String: Any]]) ?? []
+            suite.expect(devices.count == 2 && off.original.count == 1 && off.devicesKeyExisted,
+                         "turning off swaps the trackpad entry and keeps the mouse")
+            suite.expect((devices.last?["mouse_discard_x"] as? Bool) == true, "the trackpad's movement is dropped")
+            let back = TrackpadToggleSupport.restoring(off.config, profileIndex: 1, original: off.original,
+                                                       devicesKeyExisted: true)
+            let restored = ((back?["profiles"] as? [[String: Any]])?[1]["devices"] as? [[String: Any]]) ?? []
+            suite.expect(restored.count == 2 && restored.last?["mouse_discard_x"] == nil,
+                         "turning on puts the original entry back")
+        } else {
+            suite.expect(false, "turning the trackpad off edits the profile")
+        }
+        if let off = TrackpadToggleSupport.disabling(karabiner, profileIndex: 0) {
+            let back = TrackpadToggleSupport.restoring(off.config, profileIndex: 0, original: off.original,
+                                                       devicesKeyExisted: off.devicesKeyExisted)
+            suite.expect((back?["profiles"] as? [[String: Any]])?[0]["devices"] == nil,
+                         "a profile without devices gets none back")
+        }
+        do {
+            typealias Side = SideButtonScrollSupport
+            suite.expect(Side.direction(forKeyCode: 51) == 1 && Side.direction(forKeyCode: 36) == -1
+                            && Side.direction(forKeyCode: 0) == nil, "front scrolls up, rear down, other keys nothing")
+            suite.expect(Side.isAgent(executablePath: "/L/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent")
+                            && !Side.isAgent(executablePath: "/L/logioptionsplus_agent.app/Contents/MacOS/other"),
+                         "only the Logi agent's keys count")
+            suite.expect(Side.isCommandOnly([.maskCommand]) && !Side.isCommandOnly([])
+                            && !Side.isCommandOnly([.maskCommand, .maskShift]), "⌘ alone starts a scroll")
+            var custody = Side.Custody()
+            suite.expect(custody.keyDown(36, command: false, at: 0) == .pass
+                            && custody.keyDown(36, command: true, at: 0.1) == .pass
+                            && custody.keyUp(36, at: 0.2) == .pass, "a plain press stays plain when ⌘ joins late")
+            suite.expect(custody.keyDown(51, command: true, at: 1) == .begin
+                            && custody.keyDown(51, command: false, at: 1.1) == .hold
+                            && custody.keyUp(51, at: 1.2) == .end && custody.keyUp(51, at: 1.3) == .pass,
+                         "a claimed press never deletes, even with ⌘ let go first")
+            _ = custody.keyDown(51, command: true, at: 5)
+            suite.expect(custody.keyDown(51, command: false, at: 7) == .pass, "a lost release is forgotten")
+
+            func report(_ feature: UInt8, _ controls: UInt8..., event: UInt8 = 0) -> [UInt8] {
+                let ids: [UInt8] = controls.flatMap { [UInt8(0), $0] }
+                return [0x11, 0xFF, feature, event] + ids + [UInt8](repeating: 0, count: 16 - ids.count)
+            }
+            func text(_ changes: [(keyCode: Int64, isDown: Bool)]) -> String {
+                changes.map { "\($0.keyCode)\($0.isDown ? "+" : "-")" }.joined(separator: " ")
+            }
+            var reports = Side.ButtonReports()
+            suite.expect(text(reports.read(report(9))) == "" && text(reports.read(report(9, 0x56, event: 0x10))) == ""
+                            && text(reports.read(report(9, 0x56))) == "51+" && text(reports.read(report(9, 0x56))) == ""
+                            && text(reports.read(report(4))) == "" && text(reports.read(report(9, 0x53))) == "51- 36+"
+                            && text(reports.read(report(9))) == "36-" && reports.read([0x11, 0xFF]).isEmpty,
+                         "the mouse's own report says which side button is down and when it is let go")
+            suite.expect(Side.ButtonReports.report(fromBluetooth: Array(report(9, 0x56).dropFirst(2))) == report(9, 0x56)
+                            && Side.ButtonReports.report(fromBluetooth: [1, 2]) == nil, "Bluetooth messages read the same")
+            var held = Side.Custody()
+            suite.expect(held.buttonDown(51, command: true) && held.keyDown(51, command: true, at: 0) == .hold
+                            && held.keyUp(51, at: 0.01) == .hold && held.buttonUp(51, at: 3)
+                            && held.keyDown(51, command: false, at: 3.1) == .hold && held.keyUp(51, at: 3.11) == .hold,
+                         "the key a scrolling button types is swallowed at the press and after the release")
+            suite.expect(!held.buttonDown(51, command: false) && held.keyDown(51, command: false, at: 3.2) == .pass
+                            && !held.buttonUp(51, at: 3.3), "the next press without ⌘ types again at once")
+
+            func run(_ motion: inout Side.Motion, from start: Double, frames: Int) -> Int {
+                (1...frames).reduce(0) { $0 + Int(motion.advance(to: start + Double($1) / 120)) }
+            }
+            var click = Side.Motion()
+            click.press(-1, at: 10)
+            click.release(at: 10)
+            suite.expect(run(&click, from: 10, frames: 120) == -120 && !click.isActive, "a click travels one step, then stops")
+            var hold = Side.Motion()
+            hold.press(1, at: 0)
+            // Six frames each: no jump at the start and no pause after it.
+            let starts = (0..<6).map { run(&hold, from: Double($0) * 0.05, frames: 6) }
+            suite.expect(starts[0] > 15 && starts == starts.sorted() && starts[1] > 55,
+                         "a hold scrolls from the first moment and only gets faster: \(starts)")
+            let first = starts.reduce(0, +) + run(&hold, from: 0.3, frames: 84)
+            let second = run(&hold, from: 1, frames: 120)
+            suite.expect(first > 600 && second > first, "holding keeps scrolling and speeds up")
+            hold.release(at: 2)
+            _ = run(&hold, from: 2, frames: 120)
+            suite.expect(!hold.isActive, "letting go stops it")
+            var pulses = Side.Motion()
+            for pulse in 0..<10 {
+                pulses.press(1, at: Double(pulse) * 0.02)
+                pulses.release(at: Double(pulse) * 0.02 + 0.001)
+            }
+            suite.expect(run(&pulses, from: 0.2, frames: 120) == 120, "repeats sent as full presses count once")
+        }
+        suite.expect(TrackpadFlipSupport.isExternalTrackpad(builtIn: false, product: "", underTrackpadDriver: true),
+                     "a Bluetooth Magic Trackpad without a product name is found")
+        suite.expect(TrackpadFlipSupport.isExternalTrackpad(builtIn: false, product: "Magic Trackpad", underTrackpadDriver: false),
+                     "a trackpad is found by its name")
+        suite.expect(!TrackpadFlipSupport.isExternalTrackpad(builtIn: true, product: "Apple Internal Keyboard / Trackpad",
+                                                             underTrackpadDriver: true), "the built-in trackpad is never flipped")
+        suite.expect(!TrackpadFlipSupport.isExternalTrackpad(builtIn: false, product: "Magic Mouse", underTrackpadDriver: false),
+                     "a Magic Mouse is left alone")
+        suite.expect(TrackpadFlipSupport.displayName(product: " ") == "Magic Trackpad", "an unnamed trackpad gets a name")
+        suite.expect(TrackpadFlipSupport.displayName(product: "me@example.com – Magic Trackpad") == "Magic Trackpad",
+                     "the owner part of a Bluetooth name is dropped")
+        suite.expect(AudioDownloadSupport.videoURL(fromClipboard: " https://youtu.be/x?a=1&amp;t=2\n")?.absoluteString
+                     == "https://youtu.be/x?a=1&t=2", "a copied link is cleaned up")
+        suite.expect(AudioDownloadSupport.videoURL(fromClipboard: "not a link") == nil, "plain text is no link")
+        suite.expect(AudioDownloadSupport.videoURL(fromClipboard: "file:///tmp/a") == nil, "only web links download")
+        suite.expect(AudioDownloadSupport.parse("download:  42.5%") == .progress(0.425), "progress lines are read")
+        suite.expect(AudioDownloadSupport.parse("filepath:/tmp/Audio title.mp3") == .file("/tmp/Audio title.mp3"),
+                     "the finished file is read")
+        suite.expect(AudioDownloadSupport.parse("ERROR: [youtube] Video unavailable") == .error("[youtube] Video unavailable"),
+                     "errors are read")
+        let audioURL = URL(string: "https://youtu.be/x")!
+        let audioArgs = AudioDownloadSupport.arguments(url: audioURL, folder: "/tmp", ffmpeg: "/ff",
+                                                       mode: .audio, audioQuality: .high)
+        suite.expect(audioArgs.contains("-x") && audioArgs.contains("192K") && !audioArgs.contains("-S"),
+                     "audio mode extracts an MP3 at the chosen bitrate")
+        let videoArgs = AudioDownloadSupport.arguments(url: audioURL, folder: "/tmp", ffmpeg: "/ff",
+                                                       mode: .video, videoQuality: .p1080)
+        suite.expect(!videoArgs.contains("-x") && videoArgs.contains("res:1080,vcodec:h264,acodec:aac")
+                        && videoArgs.contains("mp4") && videoArgs.last == "https://youtu.be/x",
+                     "video mode merges an MP4 capped at the chosen height")
+        suite.expect(AudioDownloadSupport.arguments(url: audioURL, folder: "/tmp", ffmpeg: "/ff", mode: .video)
+                        .contains("res,vcodec:h264,acodec:aac"), "best video has no height cap")
+
         // The switch is named after the one launch the blocker can prove, and
         // its caption names the one it cannot: a wireless headphone's command
         // reaches the system without a key.
@@ -418,20 +575,20 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 81, "feature catalog has 81 features")
+        suite.expect(AppFeature.allCases.count == 91, "feature catalog has 91 features")
         suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
                "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
-            "switcher", "dockPreview", "dockClick", "windowMaximizer", "windowLayout", "autoQuit", "spacesOrder",
+            "switcher", "altTab", "dockPreview", "dockClick", "windowMaximizer", "windowLayout", "autoQuit", "spacesOrder",
             "scrollInverter", "scrollHorizontal", "scrollZoom", "focusFollowsMouse", "smoothScroll", "linearScroll", "scrollSpeed", "mouseAcceleration", "mouseNavigation", "mouseButtonShortcuts", "middleClick",
-            "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey", "quitWindowProtection",
+            "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey", "quitWindowProtection", "trackpadToggle", "trackpadFlip", "sideButtonScroll",
             "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "finderNewFile", "shelf", "urlCleaner",
             "diskImageInstaller",
-            "mixer", "soundOutputSwitcher", "audioPriority", "micMute", "musicBlock",
+            "mixer", "soundOutputSwitcher", "audioPriority", "micMute", "musicBlock", "boothMic",
             "keepAwake", "brightness", "extraBrightness", "bluetoothSleep",
-            "quickLauncher", "quickToggles", "quitApps", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
-            "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview",
-            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "killProcess", "portManager", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
+            "quickLauncher", "quickToggles", "quitApps", "colorPicker", "capture", "cleaningMode", "screenOff", "emojiPicker", "teleprompter", "terminal",
+            "mediaTools", "cleaner", "uninstaller", "homebrew", "appUpdates", "cameraPreview",
+            "radialMenu", "appRing", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "killProcess", "portManager", "audioDownload", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
             "connectedDevices", "fanControl",
         ], "feature ids are stable (they persist inside availability keys)")
@@ -604,8 +761,8 @@ enum FeatureCatalogTests {
             "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "shelf", "urlCleaner",
             "mixer", "soundOutputSwitcher", "micMute", "musicBlock",
             "keepAwake", "brightness", "extraBrightness", "bluetoothSleep",
-            "quickLauncher", "quickToggles", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
-            "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview", "radialMenu",
+            "quickLauncher", "quickToggles", "colorPicker", "cleaningMode", "mediaTools",
+            "cleaner", "uninstaller", "homebrew", "appUpdates", "cameraPreview", "radialMenu",
             "scratchpad", "commandBar", "screenRecorder",
             "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories",
             "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch",
@@ -768,9 +925,9 @@ enum FeatureCatalogTests {
         suite.expect(AppFeature.musicBlock.permissions == [.accessibility]
                 && AppFeature.musicBlock.onboardingPermissions.isEmpty,
                "music launch blocking declares its required Accessibility access contextually")
-        suite.expect(AppFeature.screenshot.permissions == [.screenRecording]
-                && AppFeature.screenshot.onboardingPermissions == [.screenRecording],
-               "screenshots only need the screen recording grant")
+        suite.expect(AppFeature.capture.permissions == [.screenRecording]
+                && AppFeature.capture.onboardingPermissions == [.screenRecording],
+               "Capture only needs the screen recording grant")
         suite.expect(AppFeature.screenRecorder.onboardingPermissions
                 == [.screenRecording, .accessibility],
                "the recorder choice explains both permissions it needs")
@@ -1659,7 +1816,7 @@ enum FeatureCatalogTests {
                        $0 == enabledKey
                    }
                }
-               && !AppFeature.screenshot.monitorsPermissionChanges
+               && !AppFeature.capture.monitorsPermissionChanges
                && !AppFeature.screenRecorder.monitorsPermissionChanges
                && !AppFeature.notchWatch.monitorsPermissionChanges
                && AppFeature.switcher.monitorsPermissionChanges
@@ -1733,6 +1890,9 @@ enum FeatureCatalogTests {
                                               DefaultsKey.brightnessKeysEnabled]).contains(.brightness),
                "brightness uses accessibility only for the key option")
         suite.expect(activeSet(.accessibility, on: [DefaultsKey.brightnessControlEnabled,
+                                              DefaultsKey.brightnessKeysFollowFocus]).contains(.brightness),
+               "brightness uses accessibility for keys that follow focus")
+        suite.expect(activeSet(.accessibility, on: [DefaultsKey.brightnessControlEnabled,
                                               DefaultsKey.brightnessOSDEnabled]).contains(.brightness),
                "brightness uses accessibility for the adjustment overlay")
         suite.expect(!activeSet(.accessibility, on: [DefaultsKey.brightnessControlEnabled])
@@ -1761,11 +1921,11 @@ enum FeatureCatalogTests {
                "mixer without precise volume roller does not use accessibility")
 
         suite.expect(activeSet(.screenRecording, on: [DefaultsKey.switcherEnabled])
-                == [.switcher, .screenOCR, .screenshot, .screenRecorder],
+                == [.switcher, .capture, .screenRecorder],
                "switcher with previews uses screen recording; OCR, screenshots and recordings are on demand")
         suite.expect(activeSet(.screenRecording,
                          on: [DefaultsKey.switcherEnabled, DefaultsKey.switcherSimpleMode])
-                == [.screenOCR, .screenshot, .screenRecorder],
+                == [.capture, .screenRecorder],
                "simple-mode switcher stops using screen recording")
         suite.expect(activeSet(.screenRecording,
                          on: [DefaultsKey.switcherSimpleMode, DefaultsKey.dockPreviewEnabled])
@@ -1846,8 +2006,9 @@ enum FeatureCatalogTests {
         suite.expect(activeSet(.audioCapture, on: [DefaultsKey.recorderSystemAudio]) == [.mixer, .screenRecorder],
                "the recorder uses audio capture only while the Mac's sound is a chosen source")
         suite.expect(activeSet(.microphone).isEmpty
-                && activeSet(.microphone, on: [DefaultsKey.recorderMicrophone]) == [.screenRecorder],
-               "the recorder uses microphone access only when that optional source is on")
+                && activeSet(.microphone, on: [DefaultsKey.recorderMicrophone]) == [.screenRecorder]
+                && activeSet(.microphone, on: [DefaultsKey.boothMicOn]) == [.boothMic],
+               "the recorder and Booth Mic use microphone access only while they are on")
         suite.expect(activeSet(.camera) == [.cameraPreview],
                "the camera preview is the only on-demand camera user")
         suite.expect(activeSet(.camera, available: Set(AppFeature.allCases).subtracting([.cameraPreview])) == [],
@@ -1956,6 +2117,35 @@ enum FeatureCatalogTests {
         suite.expect(BrightnessSupport.shortcutDisplay(followsPointer: false, pointerDisplay: 2,
                    primaryDisplay: 1, eligible: [2]) == nil,
                "an unavailable primary display never redirects the shortcut")
+        func window(_ pid: pid_t, _ frame: CGRect, layer: Int = 0) -> [String: Any] {
+            [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer),
+             kCGWindowBounds as String: ["X": NSNumber(value: Double(frame.minX)),
+                                         "Y": NSNumber(value: Double(frame.minY)),
+                                         "Width": NSNumber(value: Double(frame.width)),
+                                         "Height": NSNumber(value: Double(frame.height))]]
+        }
+        let focusDisplays: [UInt32: CGRect] = [1: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                                               2: CGRect(x: 1512, y: 0, width: 2560, height: 1440)]
+        suite.expect(BrightnessSupport.focusedWindowDisplay(
+                    in: [window(7, CGRect(x: 100, y: 100, width: 800, height: 600)),
+                         window(9, CGRect(x: 2000, y: 200, width: 1200, height: 800))],
+                    activePID: 9, displays: focusDisplays) == 2,
+               "focus follows the active app's window, not another app's in front of it")
+        suite.expect(BrightnessSupport.focusedWindowDisplay(
+                    in: [window(9, CGRect(x: 600, y: 100, width: 1200, height: 800))],
+                    activePID: 9, displays: focusDisplays) == 1,
+               "a window across two displays belongs to the one holding most of it")
+        suite.expect(BrightnessSupport.focusedWindowDisplay(
+                    in: [window(9, CGRect(x: 1600, y: 10, width: 40, height: 30)),
+                         window(9, CGRect(x: 1600, y: 0, width: 300, height: 24), layer: 25),
+                         window(9, CGRect(x: 200, y: 200, width: 700, height: 500))],
+                    activePID: 9, displays: focusDisplays) == 1,
+               "tiny and floating windows are skipped for the app's normal window")
+        suite.expect(BrightnessSupport.focusedWindowDisplay(
+                    in: [window(7, CGRect(x: 2000, y: 200, width: 1200, height: 800)),
+                         window(9, CGRect(x: 1600, y: 0, width: 300, height: 24), layer: 25)],
+                    activePID: 9, displays: focusDisplays) == nil,
+               "an app with no normal window leaves the choice to the pointer")
 
         suite.expect(GlobalShortcutRole.keyboardBrightnessDecrease.feature == .brightness
                 && GlobalShortcutRole.keyboardBrightnessIncrease.feature == .brightness
@@ -2124,8 +2314,7 @@ enum FeatureCatalogTests {
                    "feedback character format keeps its placeholder (\(language.rawValue))")
             suite.expect(FeatureStrings.radialMenu(language).mediaOpenAppFormat.contains("%@"),
                    "Now Playing keeps the app-name placeholder (\(language.rawValue))")
-            suite.expect(FeatureStrings.scratchpad(language).deletePadMessageFormat.contains("%@")
-                    && FeatureStrings.scratchpad(language).padLimitFormat.contains("%d"),
+            suite.expect(FeatureStrings.scratchpad(language).deletePadMessageFormat.contains("%@"),
                    "scratchpad dialog formats keep their placeholders (\(language.rawValue))")
             suite.expect(FeatureStrings.recorder(language).countdownSecondsFormat.contains("%d"),
                    "recorder countdown format keeps its specifier (\(language.rawValue))")
@@ -2418,13 +2607,10 @@ enum FeatureCatalogTests {
                "every feature anchor belongs to its destination page")
         suite.expect(Set(AppFeature.allCases.compactMap(\.settingsDestination.sectionAnchor))
                 == Set(SettingsSectionAnchor.allCases).subtracting([
-                    .panelConfiguration, .keyboardBrightnessShortcuts, .monitorAlerts, .screenshotScrolling,
-                    .screenQR,
+                    .panelConfiguration, .keyboardBrightnessShortcuts, .monitorAlerts,
                 ])
                 && SettingsSectionAnchor.panelConfiguration.page == .general
                 && SettingsSectionAnchor.keyboardBrightnessShortcuts.page == .shortcuts
-                && SettingsSectionAnchor.screenshotScrolling.page == .screenshot
-                && SettingsSectionAnchor.screenQR.page == .screenshot
                 && SettingsSectionAnchor.monitorAlerts.page == .monitor,
                "feature anchors and standalone Settings anchors reach their pages")
         suite.expect(AppFeature.dockPreview.settingsDestination
@@ -3353,33 +3539,30 @@ enum FeatureCatalogTests {
                 && BrightnessSupport.plainKeyTarget(followsPointer: true, pointerDisplay: nil, systemTarget: 1) == nil
                 && BrightnessSupport.plainKeyTarget(followsPointer: false, pointerDisplay: 2, systemTarget: nil) == nil,
                "without pointer routing a plain key moves the system's own target, never the pointer's display")
-        suite.expect(BrightnessSupport.filledBrightnessSegments(0) == 0
-                && BrightnessSupport.filledBrightnessSegments(0.01) == 1
-                && BrightnessSupport.filledBrightnessSegments(0.5) == 8
-                && BrightnessSupport.filledBrightnessSegments(1.2) == 16,
-               "brightness overlay segments clamp and preserve non-zero levels")
+        suite.expect(BrightnessSupport.brightnessFillWidth(0, trackWidth: 200, minimum: 5) == 0
+                && BrightnessSupport.brightnessFillWidth(0.01, trackWidth: 200, minimum: 5) == 5
+                && BrightnessSupport.brightnessFillWidth(0.5, trackWidth: 200, minimum: 5) == 100
+                && BrightnessSupport.brightnessFillWidth(1.2, trackWidth: 200, minimum: 5) == 200
+                && BrightnessSupport.brightnessFillWidth(.nan, trackWidth: 200, minimum: 5) == 0,
+               "brightness overlay fill clamps and keeps non-zero levels visible")
         suite.expect(BrightnessSupport.wholePercent(-0.2) == 0
                 && BrightnessSupport.wholePercent(0.634) == 63
                 && BrightnessSupport.wholePercent(0.999) == 100
                 && BrightnessSupport.wholePercent(1.2) == 100
                 && BrightnessSupport.wholePercent(.infinity) == 0,
                "brightness overlay percentage rounds and clamps safely")
-        // Show brightness when adjusting governs the app's overlay. The island
+        // Show brightness when adjusting governs the app's overlay, which
+        // never takes the built-in panel's keys from the system. The island
         // stands in for the system only while it shows notices.
-        suite.expect(BrightnessSupport.overlayReplacesNative(overlayEnabled: true, islandRoutes: false,
-                                                             islandShowsNotices: false),
-               "the opt-in overlay replaces the system's brightness feedback")
-        suite.expect(BrightnessSupport.overlayReplacesNative(overlayEnabled: false, islandRoutes: true,
-                                                             islandShowsNotices: true),
+        suite.expect(BrightnessSupport.overlayReplacesNative(islandRoutes: true, islandShowsNotices: true),
                "an island that shows notices stands in for the system's brightness feedback")
-        let hiddenIsland = BrightnessSupport.overlayReplacesNative(overlayEnabled: false, islandRoutes: true,
+        let hiddenIsland = BrightnessSupport.overlayReplacesNative(islandRoutes: true,
                                                                    islandShowsNotices: false)
         suite.expect(!hiddenIsland && !BrightnessSupport.stepsSystemRoutedDisplay(followsPointer: false,
                                                                                   displayIsBuiltIn: true,
                                                                                   overlayReplacesNative: hiddenIsland),
                "with the overlay off, an island hidden until hover leaves the built-in panel's key to the system")
-        suite.expect(!BrightnessSupport.overlayReplacesNative(overlayEnabled: false, islandRoutes: false,
-                                                              islandShowsNotices: true),
+        suite.expect(!BrightnessSupport.overlayReplacesNative(islandRoutes: false, islandShowsNotices: true),
                "an island without brightness leaves the key to the system")
         suite.expect(!brightnessWorkQueueCode.contains("NotchSupport.routes(.brightness)"),
                "the app's overlay appears only with its own option, never in place of an island that shows nothing")

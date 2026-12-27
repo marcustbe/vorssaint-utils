@@ -1,58 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
-import AppKit
 import CoreGraphics
-import Darwin
 import Foundation
 
-/// Capture selection and overlay math for the extra brightness boost.
+/// Pure math for the extra brightness boost, kept free of AppKit and Metal so
+/// the unit tests can pin its behavior.
 ///
-/// The boost is a fullscreen overlay whose Metal layer composites with a
-/// multiply filter: every pixel beneath is multiplied by a gray above 1.0 in
-/// extended range, which pushes regular content into the brightness the XDR
-/// panel reserves for HDR. Blacks stay black and contrast is preserved, since
-/// multiplication only scales.
+/// The boost scales the display's gamma table above 1.0 while the panel's
+/// HDR headroom is engaged: every output pixel is multiplied, which pushes
+/// regular content into the brightness the XDR panel reserves for HDR.
+/// Blacks stay black and contrast is preserved, since multiplication only
+/// scales.
 enum ExtraBrightnessSupport {
-    static func isNativeCaptureWindow(_ owner: @autoclosure () -> String?, _ layer: Int) -> Bool {
-        // The native picker and recording indicator share a WindowServer layer.
-        guard layer == 1498 else { return false }
-        let owner = owner()
-        return owner == "screencapture" || owner == "screencaptureui"
-    }
-
-    static func nativeCaptureWindowNumbers() -> Set<Int> {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                       kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return Set(windows.compactMap { window in
-            guard let layer = window[kCGWindowLayer as String] as? Int,
-                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid > 0,
-                  isNativeCaptureWindow(processName(pid), layer) else { return nil }
-            return window[kCGWindowNumber as String] as? Int
-        })
-    }
-
-    @MainActor
-    static func nativeCaptureSelectorReceivesInput(_ windowNumbers: Set<Int>) -> Bool {
-        guard !windowNumbers.isEmpty else { return false }
-        // The picker intercepts clicks across each display; the recording indicator passes them through.
-        return NSScreen.screens.contains { screen in
-            let frame = screen.frame
-            return [0.5, 0.25, 0.75].contains { fraction in
-                let point = CGPoint(x: frame.minX + frame.width * fraction, y: frame.midY)
-                return windowNumbers.contains(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0))
-            }
-        }
-    }
-
-    private static func processName(_ pid: pid_t) -> String? {
-        var name = [CChar](repeating: 0, count: 64)
-        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return nil }
-        return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
-
-    /// The overlay needs to show extended range content before macOS engages
-    /// the panel's headroom, so the first frame renders this small boost;
+    /// Until macOS engages the panel's headroom only this small boost applies
+    /// (anything past 1.0 clips while there is no headroom);
     /// polling then ramps to the real factor as the headroom rises.
     static let engagementFactor: Double = 1.10
 
@@ -207,23 +169,45 @@ enum ExtraBrightnessSupport {
         sameDisplay && (inOwnSpace || (overlayOnActiveSpace && triggerOnActiveSpace))
     }
 
-    // MARK: - Overlay geometry
+    // MARK: - Gamma table
 
-    /// The multiply overlay is two windows, the lower and upper half of the
-    /// screen, never one over the whole display. AppKit tells the window
-    /// manager that a window above the main menu level is a full screen window
-    /// when its frame contains the screen's safe area
-    /// (`-[NSWindow _updateWMWindowPresentationMode]`, macOS 27.2), and the
-    /// overlay is on every Space. The halves keep that from happening, but
-    /// alone they did not bring windows back into Mission Control's desktop
-    /// thumbnails (#3292); the overlay's own Space does that. The halves
-    /// meet on a whole point, so the uniform multiply shows no seam.
-    static func overlayFrames(for screen: CGRect) -> [CGRect] {
-        let lowerHeight = (screen.height / 2).rounded(.down)
-        let lower = CGRect(x: screen.minX, y: screen.minY,
-                           width: screen.width, height: lowerHeight)
-        let upper = CGRect(x: screen.minX, y: screen.minY + lowerHeight,
-                           width: screen.width, height: screen.height - lowerHeight)
-        return [lower, upper]
+    /// One display's gamma transfer table, as Quartz reads and writes it.
+    struct GammaTable: Equatable {
+        var red: [CGGammaValue]
+        var green: [CGGammaValue]
+        var blue: [CGGammaValue]
+
+        /// Every channel multiplied by `factor`. Values past 1.0 are the
+        /// point: with the headroom engaged they reach the extended range.
+        func scaled(by factor: Double) -> GammaTable {
+            let f = CGGammaValue(factor)
+            return GammaTable(red: red.map { $0 * f }, green: green.map { $0 * f },
+                              blue: blue.map { $0 * f })
+        }
+
+        /// Same table within `tolerance` per entry (the window server stores
+        /// the values at its own precision).
+        func matches(_ other: GammaTable, tolerance: CGGammaValue = 0.003) -> Bool {
+            guard red.count == other.red.count, green.count == other.green.count,
+                  blue.count == other.blue.count else { return false }
+            for (a, b) in zip(red + green + blue, other.red + other.green + other.blue)
+            where abs(a - b) > tolerance { return false }
+            return true
+        }
+
+        static func read(_ display: CGDirectDisplayID, capacity: Int = 256) -> GammaTable? {
+            var red = [CGGammaValue](repeating: 0, count: capacity)
+            var green = red, blue = red
+            var count: UInt32 = 0
+            guard CGGetDisplayTransferByTable(display, UInt32(capacity), &red, &green, &blue,
+                                              &count) == .success, count > 1 else { return nil }
+            let n = Int(min(count, UInt32(capacity)))
+            return GammaTable(red: Array(red.prefix(n)), green: Array(green.prefix(n)),
+                              blue: Array(blue.prefix(n)))
+        }
+
+        func write(to display: CGDirectDisplayID) -> Bool {
+            CGSetDisplayTransferByTable(display, UInt32(red.count), red, green, blue) == .success
+        }
     }
 }

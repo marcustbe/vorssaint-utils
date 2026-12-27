@@ -450,6 +450,8 @@ private struct WindowLayoutActionRow: View {
     @State private var errorText: String?
     @State private var isRecording = false
     @State private var pendingTakeOver: GlobalShortcut?
+    @State private var pendingHandOver: ShortcutHandOver?
+    @State private var noticeText: String?
 
     init(action: WindowLayoutAction,
          title: String,
@@ -492,6 +494,8 @@ private struct WindowLayoutActionRow: View {
                                            if recording {
                                                errorText = nil
                                                pendingTakeOver = nil
+                                               noticeText = nil
+                                               pendingHandOver = nil
                                            }
                                        },
                                        invalidAction: { errorText = l10n.s.shortcutInvalid },
@@ -527,11 +531,18 @@ private struct WindowLayoutActionRow: View {
                 Text(ShortcutRecordingCaption.text(l10n.s, canClear: true))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if let noticeText {
+                Text(noticeText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if let pendingTakeOver {
                 SystemShortcutTakeOverOffer(
                     shortcut: pendingTakeOver,
                     onAccept: {
+                        pendingHandOver?.apply()
+                        noticeText = pendingHandOver?.notice
+                        pendingHandOver = nil
                         rawValue = pendingTakeOver.storageValue
                         SystemShortcutTakeover.setTakeOver(action.shortcutKey, true)
                         self.pendingTakeOver = nil
@@ -539,12 +550,13 @@ private struct WindowLayoutActionRow: View {
                     },
                     onDismiss: {
                         self.pendingTakeOver = nil
+                        pendingHandOver = nil
                         errorText = String(format: l10n.s.shortcutConflictFormat, "macOS")
                     }
                 )
             }
         }
-        .onChange(of: l10n.language) { _, _ in errorText = nil }
+        .onChange(of: l10n.language) { _, _ in errorText = nil; noticeText = nil }
     }
 
     private var shortcut: GlobalShortcut? {
@@ -561,12 +573,19 @@ private struct WindowLayoutActionRow: View {
     }
 
     private func save(_ shortcut: GlobalShortcut) {
-        if let conflict = GlobalShortcutRole.conflict(for: shortcut, excluding: nil) {
-            errorText = String(format: l10n.s.shortcutConflictFormat, conflict.title(l10n.s))
-            return
-        }
-        if let conflict = WindowLayoutService.shared.shortcutConflictTitle(shortcut, excluding: action) {
-            errorText = String(format: l10n.s.shortcutConflictFormat, conflict)
+        noticeText = nil
+        // A combination another Vorssaint shortcut holds moves here instead
+        // of being refused; nothing is written until the save goes through.
+        let handOver: ShortcutHandOver?
+        switch ShortcutHandOver.plan(for: shortcut,
+                                     recordingFor: .windowAction(action),
+                                     previous: self.shortcut,
+                                     previousIsTakenOver: SystemShortcutTakeover.isTakenOver(action.shortcutKey),
+                                     includeInactiveRoles: false) {
+        case .free: handOver = nil
+        case .handOver(let plan): handOver = plan
+        case .blocked(let owner):
+            errorText = String(format: l10n.s.shortcutConflictFormat, owner)
             return
         }
         // The offer is the last word on a combination: every other check has
@@ -578,9 +597,12 @@ private struct WindowLayoutActionRow: View {
             current: GlobalShortcut(storageValue: rawValue)) {
         case .offer:
             pendingTakeOver = shortcut
+            pendingHandOver = handOver
             errorText = nil
             return
         case .save(let clearTakeOver):
+            handOver?.apply()
+            noticeText = handOver?.notice
             rawValue = shortcut.storageValue
             errorText = nil
             if clearTakeOver { SystemShortcutTakeover.setTakeOver(action.shortcutKey, false) }

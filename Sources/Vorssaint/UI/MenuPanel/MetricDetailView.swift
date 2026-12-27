@@ -133,7 +133,7 @@ struct ActivityMonitorButton: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.primary.opacity(isHovered ? 0.1 : 0)))
+                .background(Circle().glassFill(.primary(isHovered ? 0.1 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -147,26 +147,34 @@ struct ActivityMonitorButton: View {
 struct MetricDetailView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var monitor = SystemMonitor.shared
-    @ObservedObject private var speed = SpeedTest.shared
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(DefaultsKey.temperatureUnit) private var temperatureUnit = TemperatureUnit.celsius.rawValue
     @AppStorage(DefaultsKey.monitorInterval) private var monitorInterval = 2
     @AppStorage(DefaultsKey.networkSpeedUnit) private var speedUnit = NetworkSpeedUnit.bytes
     let kind: MetricDetailKind
-    @State private var processRows: [ProcessUsage] = []
-    @State private var processRowsLoading = false
+    @State private var processRows: [ProcessUsage]
+    @State private var processRowsLoading: Bool
+    /// Empty reads in a row. The first is often only a baseline, so the apps
+    /// already listed stay until a second one agrees.
+    @State private var emptyProcessReads = 0
     @State private var lastProcessRefresh = Date.distantPast
     @State private var refreshSerial = 0
     @State private var networkMonitoringActive = false
-    private let processLimit = 15
+    private let processLimit = 6
+
+    /// Starts from the last known apps, so the list is there in the first frame.
+    init(kind: MetricDetailKind) {
+        self.kind = kind
+        let limit = processLimit
+        let known = kind.processKind.flatMap {
+            ProcessUsageService.shared.cachedTop($0, limit: limit, maxAge: .infinity)
+        } ?? []
+        _processRows = State(initialValue: known)
+        _processRowsLoading = State(initialValue: known.isEmpty)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: PanelMonitorMetrics.cardSpacing) {
             summaryCard
-            detailCard
-            if kind == .network {
-                speedTestCard
-            }
             if kind.processKind != nil {
                 processCard
             }
@@ -188,205 +196,151 @@ struct MetricDetailView: View {
         .onReceive(monitor.$snapshot) { _ in refreshProcessRows(force: false) }
         .onDisappear {
             refreshSerial &+= 1
-            processRows = []
-            processRowsLoading = false
             stopNetworkMonitoringIfNeeded()
         }
     }
 
+    /// The number and its graph, then only the facts they do not already say.
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: kind.symbolName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(summaryColor)
-                    .frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 10) {
+            if kind == .network {
+                networkRates
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(primaryValue)
-                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .font(.system(size: 26, weight: .semibold, design: .default))
                         .monospacedDigit()
+                    Spacer(minLength: 0)
                     Text(secondaryValue)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
                 }
-                Spacer(minLength: 0)
+                graph
             }
-            graph
+            if !detailRows.isEmpty || kind == .network {
+                GlassDivider()
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(detailRows) { row in
+                        detailRow(row)
+                    }
+                    if kind == .network {
+                        PanelSpeedTestRow { EmptyView() }
+                    }
+                }
+            }
         }
-        .panelCard()
+        .monitorCard()
     }
 
     @ViewBuilder
     private var graph: some View {
         switch kind {
         case .cpu:
-            historyGraph(monitor.snapshot.cpuHistory, color: summaryColor)
+            historyGraph(monitor.panelSnapshot.cpuHistory, color: summaryColor)
         case .gpu:
-            historyGraph(monitor.snapshot.gpuHistory, color: summaryColor)
+            historyGraph(monitor.panelSnapshot.gpuHistory, color: summaryColor)
         case .memory:
-            historyGraph(MonitorMemoryMetric.current.history(in: monitor.snapshot),
+            historyGraph(MonitorMemoryMetric.current.history(in: monitor.panelSnapshot),
                          color: summaryColor)
-        case .network:
-            networkGraph
         case .disk:
-            diskGraph
+            diskRates
         case .battery:
             if PowerSampler.hasInternalBattery {
-                historyGraph(monitor.snapshot.batteryHistory, color: summaryColor)
+                historyGraph(monitor.panelSnapshot.batteryHistory, color: summaryColor)
             }
         case .power:
-            let peak = MetricFormat.graphCeiling(monitor.snapshot.systemPowerHistory.max() ?? 0, unitStep: 1000)
-            historyGraph(monitor.snapshot.systemPowerHistory, color: summaryColor, maxValue: peak,
+            let peak = MetricFormat.graphCeiling(monitor.panelSnapshot.systemPowerHistory.max() ?? 0, unitStep: 1000)
+            historyGraph(monitor.panelSnapshot.systemPowerHistory, color: summaryColor, maxValue: peak,
                          ceilingLabel: MetricFormat.watts(peak))
-        case .fan, .connectedDevices:
+        case .network, .fan, .connectedDevices:
             EmptyView()
         }
     }
 
-    @ViewBuilder
     private func historyGraph(_ values: [Double], color: Color, maxValue: Double = 1,
                               ceilingLabel: String = MetricFormat.percent(1)) -> some View {
-        if values.count >= 2 {
-            Sparkline(values: values,
-                      color: color,
-                      maxValue: maxValue,
-                      showsZeroBaseline: true)
-                .frame(height: 38)
-                .graphCeilingLabel(ceilingLabel)
-        }
-    }
-
-    @ViewBuilder
-    private var networkGraph: some View {
-        let down = monitor.snapshot.netDownHistory
-        let up = monitor.snapshot.netUpHistory
-        if down.count >= 2 || up.count >= 2 {
-            let inBits = speedUnit == .bits
-            let peak = MetricFormat.networkGraphCeiling(max(down.max() ?? 0, up.max() ?? 0, 1),
-                                                        inBits: inBits)
-            ZStack {
-                Sparkline(values: down, color: .accentColor, maxValue: peak, showsZeroBaseline: true)
-                Sparkline(values: up,
-                          color: PanelMetricColor.green(for: colorScheme),
-                          maxValue: peak,
-                          fillOpacity: 0.08)
-            }
+        Sparkline(values: values,
+                  color: color,
+                  maxValue: maxValue)
             .frame(height: 38)
-            .graphCeilingLabel(MetricFormat.networkRate(peak, inBits: inBits))
-        }
+            .graphCeilingLabel(ceilingLabel)
     }
 
-    @ViewBuilder
-    private var diskGraph: some View {
-        let read = monitor.snapshot.diskReadHistory
-        let write = monitor.snapshot.diskWriteHistory
-        if read.count >= 2 || write.count >= 2 {
-            let peak = MetricFormat.graphCeiling(max(read.max() ?? 0, write.max() ?? 0, 1), unitStep: 1024)
-            ZStack {
-                Sparkline(values: read, color: summaryColor, maxValue: peak, showsZeroBaseline: true)
-                Sparkline(values: write,
-                          color: PanelMetricColor.pink(for: colorScheme),
-                          maxValue: peak,
-                          fillOpacity: 0.08)
-            }
-            .frame(height: 38)
-            .graphCeilingLabel(MetricFormat.bytesPerSec(peak))
-        }
+    private var networkRates: some View {
+        let snapshot = monitor.panelSnapshot
+        let inBits = speedUnit == .bits
+        let peak = MetricFormat.networkGraphCeiling(max(snapshot.netDownHistory.max() ?? 0,
+                                                        snapshot.netUpHistory.max() ?? 0, 1),
+                                                    inBits: inBits)
+        return PanelRatePair(
+            incoming: .init(label: l10n.s.networkDownload,
+                            value: snapshot.netDownBytesPerSec.map { MetricFormat.networkRate($0, inBits: inBits) },
+                            history: snapshot.netDownHistory),
+            outgoing: .init(label: l10n.s.networkUpload,
+                            value: snapshot.netUpBytesPerSec.map { MetricFormat.networkRate($0, inBits: inBits) },
+                            history: snapshot.netUpHistory),
+            showsGraph: true,
+            ceiling: peak,
+            ceilingLabel: MetricFormat.networkRate(peak, inBits: inBits))
     }
 
-    private var detailCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(detailRows) { row in
-                detailRow(row)
-            }
-        }
-        .panelCard()
-    }
-
-    private var speedTestCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if speed.isRunning {
-                    ProgressView().controlSize(.small)
-                    Text(l10n.s.speedTestTesting)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Button {
-                        speed.start()
-                    } label: {
-                        Label(speed.downloadMbps == nil ? l10n.s.speedTestRun : l10n.s.speedTestAgain,
-                              systemImage: "gauge.with.dots.needle.67percent")
-                            .font(.system(size: 11))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                Spacer()
-                if let down = speed.downloadMbps, let up = speed.uploadMbps {
-                    Text("↓\(mbps(down)) ↑\(mbps(up)) Mbps")
-                        .font(.system(size: 11, weight: .semibold))
-                        .monospacedDigit()
-                }
-            }
-            if case .failed = speed.phase {
-                Text(l10n.s.speedTestFailed)
-                    .font(.system(size: 10))
-                    .foregroundStyle(PanelMetricColor.orange(for: colorScheme))
-            } else if let latency = speed.latencyMs {
-                Text("\(l10n.s.speedTestLatency): \(Int(latency.rounded())) ms")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .panelCard()
+    private var diskRates: some View {
+        let snapshot = monitor.panelSnapshot
+        let activity = diskActivity(from: snapshot.disk)
+        let peak = MetricFormat.graphCeiling(max(snapshot.diskReadHistory.max() ?? 0,
+                                                 snapshot.diskWriteHistory.max() ?? 0, 1), unitStep: 1024)
+        return PanelRatePair(
+            incoming: .init(label: l10n.s.diskRead, value: activity.map { MetricFormat.bytesPerSec($0.read) },
+                            history: snapshot.diskReadHistory),
+            outgoing: .init(label: l10n.s.diskWrite, value: activity.map { MetricFormat.bytesPerSec($0.write) },
+                            history: snapshot.diskWriteHistory),
+            showsGraph: true,
+            ceiling: peak,
+            ceilingLabel: MetricFormat.bytesPerSec(peak))
     }
 
     private var processCard: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Text(processTitle)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 ActivityMonitorButton()
             }
-            if processRows.isEmpty {
-                Text(processRowsLoading ? l10n.s.breakdownMeasuring : emptyProcessText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-            } else {
-                ForEach(processRows) { row in
-                    ProcessUsageRow(row: row, value: processValue(row))
-                }
-            }
+            PanelProcessList(rows: processRows,
+                             placeholder: processRowsLoading ? l10n.s.breakdownMeasuring : emptyProcessText,
+                             reservedRows: processRowsLoading ? reservedProcessRows : 1,
+                             tint: summaryColor,
+                             value: processValue)
         }
-        .panelCard()
+        .monitorCard()
+    }
+
+    /// CPU and memory always fill the list; the others rarely do.
+    private var reservedProcessRows: Int {
+        switch kind {
+        case .cpu, .memory: return processLimit
+        case .gpu, .power: return 3
+        default: return 1
+        }
     }
 
     private var detailRows: [MetricDetailRow] {
-        let snapshot = monitor.snapshot
+        let snapshot = monitor.panelSnapshot
         switch kind {
         case .cpu:
             return [
-                row(l10n.s.usageSection, snapshot.cpuUsage.map(MetricFormat.percent) ?? l10n.s.networkMeasuring),
-                row(l10n.s.temperatures, snapshot.cpuTemperature.map(formatTemperature) ?? l10n.s.monitorUnavailable),
                 row(l10n.s.systemUptime, SystemSection.uptimeString()),
             ]
         case .gpu:
-            return [
-                row(l10n.s.usageSection, snapshot.gpuUsage.map(MetricFormat.percent) ?? l10n.s.networkMeasuring),
-                row(l10n.s.temperatures, snapshot.gpuTemperature.map(formatTemperature) ?? l10n.s.monitorUnavailable),
-            ]
+            return []
         case .memory:
-            let metric = MonitorMemoryMetric.current
-            let memoryValue = metric.value(in: snapshot)
-            let used = memoryValue.map(formatMemory) ?? l10n.s.networkMeasuring
-            let total = snapshot.memoryTotal.map(formatMemory) ?? "-"
             var rows = [
-                row(metric.title(in: l10n.s), "\(used) / \(total)"),
-                row(l10n.s.memoryPressure, pressureText(snapshot.memoryPressure), showsPressure: true),
+                row(l10n.s.memoryPressure, snapshot.memoryPressure.title(l10n.s)),
             ]
             if let compressed = snapshot.memoryCompressed {
                 rows.append(row(l10n.s.memoryCompressed, formatMemory(compressed)))
@@ -400,35 +354,24 @@ struct MetricDetailView: View {
             return rows
         case .network:
             return [
-                row(l10n.s.networkDownload,
-                    snapshot.netDownBytesPerSec.map { MetricFormat.networkRate($0) } ?? l10n.s.networkMeasuring),
-                row(l10n.s.networkUpload,
-                    snapshot.netUpBytesPerSec.map { MetricFormat.networkRate($0) } ?? l10n.s.networkMeasuring),
                 row(l10n.s.networkThisSession, sessionNetworkText(snapshot)),
             ]
         case .disk:
             guard let disk = primaryDisk(from: snapshot.disk) else {
                 return [row(l10n.s.diskSection, l10n.s.diskNoDisks)]
             }
-            let activity = diskActivity(from: snapshot.disk)
             var rows: [MetricDetailRow] = [
-                row(disk.name, "\(MetricFormat.percent(disk.usedFraction)) \(l10n.s.diskUsed)"),
-                row(l10n.s.diskAvailable, MetricFormat.diskBytes(disk.freeBytes)),
+                row(disk.name, "\(MetricFormat.diskBytes(disk.usedBytes)) / \(MetricFormat.diskBytes(disk.totalBytes))"),
             ]
             if let purgeable = disk.purgeableBytes, purgeable >= 500_000_000 {
-                rows.append(row(l10n.s.diskPurgeable, MetricFormat.diskBytes(purgeable)))
+                rows.append(row(l10n.s.diskPurgeable.localizedCapitalized, MetricFormat.diskBytes(purgeable)))
             }
-            rows.append(contentsOf: [
-                row(l10n.s.diskRead, activity.map { MetricFormat.bytesPerSec($0.read) } ?? l10n.s.networkMeasuring),
-                row(l10n.s.diskWrite, activity.map { MetricFormat.bytesPerSec($0.write) } ?? l10n.s.networkMeasuring),
-            ])
             return rows
         case .battery:
             let power = snapshot.power
             var rows: [MetricDetailRow] = []
             if PowerSampler.hasInternalBattery {
                 rows.append(contentsOf: [
-                    row(l10n.s.batteryCharge, power?.chargePercent.map { "\($0)%" } ?? l10n.s.networkMeasuring),
                     row(l10n.s.powerBattery, batteryFlowText(power)),
                     row(l10n.s.temperatures, snapshot.batteryTemperature.map(formatTemperature) ?? l10n.s.monitorUnavailable),
                     row(l10n.s.powerHealth, power?.healthPercent.map { "\(Int($0.rounded()))%" } ?? "-"),
@@ -448,7 +391,6 @@ struct MetricDetailView: View {
         case .power:
             let power = snapshot.power
             var rows = [
-                row(l10n.s.powerSystem, power?.systemWatts.map(MetricFormat.watts) ?? l10n.s.networkMeasuring),
                 row(l10n.s.powerAdapter, adapterText(power)),
             ]
             if PowerSampler.hasInternalBattery {
@@ -486,7 +428,7 @@ struct MetricDetailView: View {
     }
 
     private var primaryValue: String {
-        let snapshot = monitor.snapshot
+        let snapshot = monitor.panelSnapshot
         switch kind {
         case .cpu:
             return snapshot.cpuUsage.map(MetricFormat.percent) ?? "-"
@@ -507,7 +449,7 @@ struct MetricDetailView: View {
             return PeripheralBatterySupport.sorted(snapshot.peripheralBatteries).first
                 .map { "\($0.percent)%" } ?? "-"
         case .power:
-            return snapshot.power?.systemWatts.map(MetricFormat.wattsCompact) ?? "-"
+            return snapshot.power?.systemWatts.map(MetricFormat.watts) ?? "-"
         case .fan:
             let strings = FeatureStrings.fanControl(l10n.language)
             guard let rpm = snapshot.fanSpeeds.first else { return "-" }
@@ -518,7 +460,7 @@ struct MetricDetailView: View {
     }
 
     private var secondaryValue: String {
-        let snapshot = monitor.snapshot
+        let snapshot = monitor.panelSnapshot
         switch kind {
         case .cpu:
             return snapshot.cpuTemperature.map(formatTemperature) ?? l10n.s.temperatures
@@ -557,21 +499,14 @@ struct MetricDetailView: View {
     }
 
     private var summaryColor: Color {
+        let snapshot = monitor.panelSnapshot
         switch kind {
-        case .cpu, .network:
-            return .accentColor
-        case .gpu:
-            return PanelMetricColor.cyan(for: colorScheme)
-        case .memory:
-            return PanelMetricColor.mint(for: colorScheme)
-        case .disk:
-            return PanelMetricColor.yellow(for: colorScheme)
-        case .battery:
-            return PanelMetricColor.green(for: colorScheme)
-        case .power:
-            return PanelMetricColor.orange(for: colorScheme)
-        case .fan, .connectedDevices:
-            return PanelMetricColor.cyan(for: colorScheme)
+        case .cpu: return PanelMetricTint.load(snapshot.cpuUsage ?? 0, normal: PanelMetricTint.cpu)
+        case .gpu: return PanelMetricTint.load(snapshot.gpuUsage ?? 0, normal: PanelMetricTint.gpu)
+        case .memory: return PanelMetricTint.memory
+        case .battery: return PanelMetricTint.charge(snapshot.power?.chargePercent ?? 100)
+        case .power: return PanelMetricTint.power
+        default: return .accentColor
         }
     }
 
@@ -613,21 +548,17 @@ struct MetricDetailView: View {
                         .frame(width: 14)
                 }
                 Text(row.title)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                if row.showsPressure, case .memory = kind {
-                    PressureIndicator(pressure: monitor.snapshot.memoryPressure)
-                } else {
-                    Text(row.value)
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                Text(row.value)
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
     }
@@ -635,13 +566,11 @@ struct MetricDetailView: View {
     private func row(id: String? = nil,
                      _ title: String,
                      _ value: String,
-                     showsPressure: Bool = false,
                      wrapsValue: Bool = false,
                      symbolName: String? = nil) -> MetricDetailRow {
         MetricDetailRow(id: id ?? title,
                         title: title,
                         value: value,
-                        showsPressure: showsPressure,
                         wrapsValue: wrapsValue,
                         symbolName: symbolName)
     }
@@ -649,7 +578,7 @@ struct MetricDetailView: View {
     private func refreshProcessRows(force: Bool, delay: TimeInterval = 0) {
         guard let processKind = kind.processKind else { return }
         if force {
-            if let cached = ProcessUsageService.shared.cachedTop(processKind, limit: processLimit) {
+            if let cached = ProcessUsageService.shared.cachedTop(processKind, limit: processLimit, maxAge: .infinity) {
                 processRows = cached
                 processRowsLoading = false
             } else {
@@ -682,8 +611,10 @@ struct MetricDetailView: View {
                 DispatchQueue.main.async {
                     guard self.refreshSerial == serial,
                           self.kind.processKind == processKind else { return }
-                    self.processRowsLoading = rows.isEmpty && isWarmingUp
-                    if !rows.isEmpty || self.processRows.isEmpty {
+                    self.emptyProcessReads = rows.isEmpty && !isWarmingUp ? self.emptyProcessReads + 1 : 0
+                    let confirmed = self.emptyProcessReads >= 2
+                    self.processRowsLoading = rows.isEmpty && !confirmed
+                    if !rows.isEmpty || confirmed {
                         self.processRows = rows
                     }
                     if rows.isEmpty && isWarmingUp {
@@ -754,15 +685,6 @@ struct MetricDetailView: View {
         Self.memoryFormatter.string(fromByteCount: Int64(bytes))
     }
 
-    private func pressureText(_ pressure: MemoryPressure) -> String {
-        switch pressure {
-        case .normal: return l10n.s.pressureNormal
-        case .warning: return l10n.s.pressureWarning
-        case .critical: return l10n.s.pressureCritical
-        case .unknown: return "-"
-        }
-    }
-
     private func sessionNetworkText(_ snapshot: SystemSnapshot) -> String {
         guard let down = snapshot.netTotalDown, let up = snapshot.netTotalUp else { return "-" }
         return "↓\(MetricFormat.bytes(down))  ↑\(MetricFormat.bytes(up))"
@@ -799,11 +721,6 @@ struct MetricDetailView: View {
         }
     }
 
-    private func mbps(_ value: Double) -> String {
-        value >= 100 ? String(format: "%.0f", locale: MetricFormat.locale, value)
-                     : String(format: "%.1f", locale: MetricFormat.locale, value)
-    }
-
     private static let memoryFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .memory
@@ -815,7 +732,6 @@ private struct MetricDetailRow: Identifiable {
     let id: String
     let title: String
     let value: String
-    var showsPressure = false
     var wrapsValue = false
     var symbolName: String?
 }

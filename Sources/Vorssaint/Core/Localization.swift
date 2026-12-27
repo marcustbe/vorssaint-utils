@@ -222,6 +222,8 @@ struct Strings {
     let keepAwakeUntilLabel: String
     let keepAwakeUntilStart: String
     let keepAwakeOptions: String
+    /// The menu panel's folded settings under a card.
+    let panelAdvancedOptions: String
     let keepAwakeMouseJiggle: String
     let keepAwakeMouseJiggleCaption: String
     let keepAwakeMouseJiggleInterval: String
@@ -1187,6 +1189,7 @@ struct Strings {
     let shortcutPressKeys: String
     let shortcutEscapeHint: String
     let shortcutDeleteHint: String
+    let shortcutEscapeDeleteHint: String
     let shortcutNotCaptured: String
     let shortcutConflictFormat: String
     let shortcutTakeOverOffer: String
@@ -1424,6 +1427,7 @@ extension Strings {
         keepAwakeUntilLabel: "Até",
         keepAwakeUntilStart: "Iniciar",
         keepAwakeOptions: "Opções",
+        panelAdvancedOptions: "Opções avançadas",
         keepAwakeMouseJiggle: "Mover cursor levemente",
         keepAwakeMouseJiggleCaption: "Durante uma sessão, move o cursor um pouco no intervalo escolhido.",
         keepAwakeMouseJiggleInterval: "Intervalo",
@@ -2342,6 +2346,7 @@ extension Strings {
         shortcutPressKeys: "Pressione",
         shortcutEscapeHint: "Esc cancela.",
         shortcutDeleteHint: "Delete remove.",
+        shortcutEscapeDeleteHint: "Esc ou Delete remove.",
         shortcutNotCaptured: "Nada foi capturado. O macOS ou outro app já usa essa combinação. Tente outra.",
         shortcutConflictFormat: "Este atalho já está em uso por %@.",
         shortcutTakeOverOffer: "O macOS usa %@ em um atalho próprio.",
@@ -2576,6 +2581,7 @@ extension Strings {
         keepAwakeUntilLabel: "Until",
         keepAwakeUntilStart: "Start",
         keepAwakeOptions: "Options",
+        panelAdvancedOptions: "Advanced options",
         keepAwakeMouseJiggle: "Move pointer slightly",
         keepAwakeMouseJiggleCaption: "During a session, moves the pointer a little at the chosen interval.",
         keepAwakeMouseJiggleInterval: "Interval",
@@ -3494,6 +3500,7 @@ extension Strings {
         shortcutPressKeys: "Press keys",
         shortcutEscapeHint: "Escape cancels.",
         shortcutDeleteHint: "Delete clears.",
+        shortcutEscapeDeleteHint: "Esc or Delete clears.",
         shortcutNotCaptured: "Nothing was captured. macOS or another app already uses that combination. Try another one.",
         shortcutConflictFormat: "This shortcut is already used by %@.",
         shortcutTakeOverOffer: "macOS uses %@ for one of its own shortcuts.",

@@ -24,6 +24,7 @@ struct ClipboardSettings: View {
     private var menuBarPreviewLength = Defaults.defaultClipboardMenuBarPreviewLength
     @AppStorage(DefaultsKey.panelUtilityClipboard) private var showInPanel = true
     @AppStorage(DefaultsKey.finderPasteImageAsFile) private var pasteImageAsFile = false
+    @AppStorage(DefaultsKey.finderCopyPathAsText) private var copyPathAsText = false
     @AppStorage(DefaultsKey.clipboardAutoClearOnDelay) private var autoClearOnDelay = false
     @AppStorage(DefaultsKey.clipboardAutoClearDelay)
     private var autoClearDelay = Defaults.defaultClipboardAutoClearDelay
@@ -115,6 +116,20 @@ struct ClipboardSettings: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if pasteImageAsFile, !permissions.accessibility {
+                        PermissionRow(kind: .accessibility)
+                    }
+                }
+
+                Section {
+                    let copyPathText = FinderCopyPathStrings()
+                    Toggle(copyPathText.toggle, isOn: $copyPathAsText)
+                        .onChange(of: copyPathAsText) { _, _ in
+                            FinderCutPaste.shared.syncWithPreferences()
+                        }
+                    Text(copyPathText.caption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if copyPathAsText, !permissions.accessibility {
                         PermissionRow(kind: .accessibility)
                     }
                 }

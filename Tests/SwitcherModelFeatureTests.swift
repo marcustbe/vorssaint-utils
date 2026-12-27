@@ -603,24 +603,6 @@ enum SwitcherModelFeatureTests {
             suite.expect(migrationDefaults.string(forKey: DefaultsKey.panelUtilityOrder)
                    == "homebrew,screenshot,cleaner",
                    "utility migration preserves a screenshot position already chosen")
-            migrationDefaults.set(true, forKey: DefaultsKey.screenshotOpenEditorDirectly)
-            Defaults.migrateScreenshotOpenEditorDirectly(in: migrationDefaults)
-            suite.expect(migrationDefaults.string(forKey: DefaultsKey.screenshotDefaultAction)
-                   == ScreenshotDefaultAction.edit.rawValue
-                   && migrationDefaults.bool(forKey: DefaultsKey.screenshotOpenEditorDirectly) == false,
-                   "direct-to-editor migrates into the Edit after-capture action")
-            migrationDefaults.set(true, forKey: DefaultsKey.screenshotOpenEditorDirectly)
-            migrationDefaults.set(ScreenshotDefaultAction.save.rawValue,
-                                  forKey: DefaultsKey.screenshotDefaultAction)
-            Defaults.migrateScreenshotOpenEditorDirectly(in: migrationDefaults)
-            suite.expect(migrationDefaults.string(forKey: DefaultsKey.screenshotDefaultAction)
-                   == ScreenshotDefaultAction.save.rawValue,
-                   "direct-to-editor migration never overrides a newer picker choice")
-            migrationDefaults.removeObject(forKey: DefaultsKey.screenshotOpenEditorDirectly)
-            migrationDefaults.removeObject(forKey: DefaultsKey.screenshotDefaultAction)
-            Defaults.migrateScreenshotOpenEditorDirectly(in: migrationDefaults)
-            suite.expect(migrationDefaults.object(forKey: DefaultsKey.screenshotDefaultAction) == nil,
-                   "a setup that never used direct-to-editor keeps asking after capture")
             migrationDefaults.set(false, forKey: DefaultsKey.switcherShowWindowlessFinder)
             Defaults.migrateSwitcherWindowlessFinder(in: migrationDefaults)
             suite.expect(migrationDefaults.string(forKey: DefaultsKey.switcherWindowlessApps)
@@ -747,80 +729,6 @@ enum SwitcherModelFeatureTests {
             suite.expect(migrationDefaults.string(forKey: hiddenControlsKey) == "microphone,panel,scratchpad",
                    "an old backup restored after the first launch still hides the new Scratchpad tile")
 
-            migrationDefaults.removeObject(
-                forKey: DefaultsKey.unifiedScreenCaptureShortcutMigrated)
-            migrationDefaults.set(false, forKey: DefaultsKey.screenshotShortcutEnabled)
-            migrationDefaults.set(true, forKey: DefaultsKey.recorderShortcutEnabled)
-            migrationDefaults.set("control+option:42", forKey: DefaultsKey.recorderShortcut)
-            Defaults.migrateUnifiedScreenCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled)
-                   && migrationDefaults.string(forKey: DefaultsKey.screenshotShortcut)
-                        == "control+option:42"
-                   && migrationDefaults.bool(
-                        forKey: DefaultsKey.unifiedScreenCaptureShortcutMigrated),
-                   "the combined capture shortcut preserves an enabled recording shortcut")
-            Defaults.migrateRestoredScreenCaptureShortcuts(in: migrationDefaults)
-            suite.expect(!migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled)
-                   && migrationDefaults.bool(forKey: DefaultsKey.recorderShortcutEnabled)
-                   && migrationDefaults.bool(
-                        forKey: DefaultsKey.restoredScreenCaptureShortcutsMigrated),
-                   "restoring dedicated shortcuts removes the duplicate general registration")
-            migrationDefaults.set(true, forKey: DefaultsKey.screenshotShortcutEnabled)
-            migrationDefaults.set("command:12", forKey: DefaultsKey.recorderShortcut)
-            Defaults.migrateUnifiedScreenCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.string(forKey: DefaultsKey.screenshotShortcut)
-                   == "control+option:42",
-                   "the capture shortcut migration runs once and preserves later choices")
-            migrationDefaults.removeObject(
-                forKey: DefaultsKey.restoredScreenCaptureShortcutsMigrated)
-            Defaults.migrateRestoredScreenCaptureShortcuts(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled),
-                   "a distinct general capture shortcut stays enabled when dedicated ones return")
-            migrationDefaults.set(true, forKey: AppFeature.screenRecorder.availabilityKey)
-            migrationDefaults.set(true, forKey: AppFeature.screenOCR.availabilityKey)
-            Defaults.migrateOrphanedCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenOCRShortcutEnabled)
-                   && migrationDefaults.string(forKey: DefaultsKey.screenOCRShortcut)
-                        == "control+option:42"
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled)
-                   && migrationDefaults.string(forKey: DefaultsKey.recorderShortcut)
-                        == "command:12",
-                   "an orphaned capture shortcut moves to the first available tool without its own")
-            migrationDefaults.set(true, forKey: DefaultsKey.screenshotShortcutEnabled)
-            migrationDefaults.set(false, forKey: DefaultsKey.screenOCRShortcutEnabled)
-            Defaults.migrateOrphanedCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled)
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenOCRShortcutEnabled),
-                   "the orphaned capture shortcut migration runs once")
-            migrationDefaults.removeObject(forKey: DefaultsKey.orphanedCaptureShortcutMigrated)
-            migrationDefaults.set(true, forKey: AppFeature.screenshot.availabilityKey)
-            Defaults.migrateOrphanedCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled)
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenOCRShortcutEnabled)
-                   && migrationDefaults.bool(
-                        forKey: DefaultsKey.orphanedCaptureShortcutMigrated),
-                   "a setup that kept the screenshot tool keeps its capture shortcut untouched")
-            migrationDefaults.removeObject(forKey: DefaultsKey.orphanedCaptureShortcutMigrated)
-            migrationDefaults.removeObject(forKey: DefaultsKey.screenshotShortcut)
-            migrationDefaults.removeObject(forKey: DefaultsKey.screenOCRShortcut)
-            migrationDefaults.set(false, forKey: AppFeature.screenshot.availabilityKey)
-            Defaults.migrateOrphanedCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.screenOCRShortcutEnabled)
-                   && migrationDefaults.string(forKey: DefaultsKey.screenOCRShortcut)
-                        == GlobalShortcut.screenshotDefault.storageValue
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled),
-                   "a never-customized capture combination moves as the default combination")
-            migrationDefaults.removeObject(forKey: DefaultsKey.orphanedCaptureShortcutMigrated)
-            migrationDefaults.set(true, forKey: DefaultsKey.screenshotShortcutEnabled)
-            migrationDefaults.set(false, forKey: DefaultsKey.screenOCRShortcutEnabled)
-            migrationDefaults.set(true, forKey: AppFeature.colorPicker.availabilityKey)
-            Defaults.migrateOrphanedCaptureShortcut(in: migrationDefaults)
-            suite.expect(migrationDefaults.bool(forKey: DefaultsKey.colorPickerShortcutEnabled)
-                   && migrationDefaults.string(forKey: DefaultsKey.colorPickerShortcut)
-                        == GlobalShortcut.screenshotDefault.storageValue
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenOCRShortcutEnabled)
-                   && !migrationDefaults.bool(forKey: DefaultsKey.screenshotShortcutEnabled),
-                   "a switched-off but customized shortcut is kept and the next tool takes over")
             migrationDefaults.removePersistentDomain(forName: shortcutSuite)
         } else {
             suite.expect(false, "test suite defaults are available")
@@ -3689,12 +3597,12 @@ enum SwitcherModelFeatureTests {
                "disk usage block is shown by default")
         suite.expect(registeredDefaults[DefaultsKey.monitorDiskActivity] as? Bool == true,
                "disk activity block is shown by default")
-        suite.expect(registeredDefaults[DefaultsKey.monitorDiskSMART] as? Bool == true,
-               "disk SMART block is shown by default")
+        suite.expect(registeredDefaults[DefaultsKey.monitorDiskSMART] as? Bool == false,
+               "disk health block is hidden by default")
         suite.expect(registeredDefaults[DefaultsKey.monitorDiskProtection] as? Bool == true,
                "disk protection block is shown by default")
-        suite.expect(registeredDefaults[DefaultsKey.monitorDiskTools] as? Bool == true,
-               "disk tools block is shown by default")
+        suite.expect(registeredDefaults[DefaultsKey.monitorDiskTools] as? Bool == false,
+               "disk tools block is hidden by default")
         suite.expect(registeredDefaults[DefaultsKey.temperatureUnit] as? String == TemperatureUnit.celsius.rawValue,
                "temperature defaults to Celsius")
         suite.expect(registeredDefaults[DefaultsKey.menuBarCPUTemperature] as? Bool == false,
@@ -6855,7 +6763,7 @@ enum SwitcherModelFeatureTests {
                                                  in: liveForClaims) == [30]
                && SystemShortcutTakeoverSupport.ids(matching: GlobalShortcut(keyCode: 49, modifiers: [.command]),
                                                     in: liveForClaims) == [64]
-               && SystemShortcutTakeoverSupport.ids(matching: .screenshotDefault, in: liveForClaims).isEmpty,
+               && SystemShortcutTakeoverSupport.ids(matching: .colorPickerDefault, in: liveForClaims).isEmpty,
                "a claimed shortcut maps to exactly the live ids that equal it")
         suite.expect(SystemShortcutTakeoverSupport.union(of: ["switcher": [1, 2], "screenshotShortcut": [30], "shelf": []]) == [1, 2, 30]
                && SystemShortcutTakeoverSupport.union(of: [:]).isEmpty,
@@ -6902,7 +6810,7 @@ enum SwitcherModelFeatureTests {
         // user already agreed to exactly this key on this row; tidy the entry
         // once the row moves to a key macOS does not want.
         suite.expect(SystemShortcutTakeoverSupport.recorderDecision(shortcut: areaShot, conflictsWithMacOS: true,
-                                                              takenOver: false, current: .screenshotDefault) == .offer
+                                                              takenOver: false, current: .colorPickerDefault) == .offer
                && SystemShortcutTakeoverSupport.recorderDecision(shortcut: areaShot,
                                                                  conflictsWithMacOS: areaShotIsMacOS,
                                                                  takenOver: true, current: areaShot) == .save(clearTakeOver: false)
@@ -6910,7 +6818,7 @@ enum SwitcherModelFeatureTests {
                                                                  conflictsWithMacOS: true, takenOver: true, current: areaShot) == .offer
                && SystemShortcutTakeoverSupport.recorderDecision(shortcut: areaShot, conflictsWithMacOS: true,
                                                                  takenOver: true, current: nil) == .offer
-               && SystemShortcutTakeoverSupport.recorderDecision(shortcut: .screenshotDefault, conflictsWithMacOS: false,
+               && SystemShortcutTakeoverSupport.recorderDecision(shortcut: .colorPickerDefault, conflictsWithMacOS: false,
                                                                  takenOver: true, current: areaShot) == .save(clearTakeOver: true),
                "a taken-over row re-records its own key silently, is asked again for any other macOS key or when no key is recorded, and forgets the take-over when it leaves macOS keys")
         suite.expect(GlobalShortcutRole.allCases.filter { !$0.supportsTakeOver } == [.switcher, .switcherWindow, .switcherAllWindows, .radialMenu]

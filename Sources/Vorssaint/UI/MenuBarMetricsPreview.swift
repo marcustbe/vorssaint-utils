@@ -87,7 +87,8 @@ struct MenuBarMetricsPreview: View {
                 HStack(spacing: 5) {
                     if !iconHidden {
                         glyph
-                            .frame(width: BlackHoleGlyph.pointSize.width,
+                            .frame(width: BlackHoleGlyph.image(active: true)?.size.width
+                                       ?? BlackHoleGlyph.pointSize.width,
                                    height: BlackHoleGlyph.pointSize.height)
                     }
                     if !lines.isEmpty {

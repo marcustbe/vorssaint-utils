@@ -245,14 +245,15 @@ final class RecorderButton: NSButton {
         awaitingKeyForHeldModifiers = false
         modifierRecording.keyPressed()
 
-        if keyCode == Int64(kVK_Escape), !modifiers.hasPrimaryModifier {
-            stopRecording()
-            return
-        }
+        // Escape and Delete both take the shortcut off on rows that allow it.
+        // Where there is nothing to remove, Escape still just stops listening.
         if GlobalShortcut.clearsShortcut(keyCode: keyCode, modifiers: modifiers) {
-            guard let clearAction else { return }
-            stopRecording()
-            clearAction()
+            if let clearAction {
+                stopRecording()
+                clearAction()
+            } else if keyCode == Int64(kVK_Escape) {
+                stopRecording()
+            }
             return
         }
         let captured = GlobalShortcut(keyCode: keyCode, modifiers: modifiers)
@@ -324,6 +325,8 @@ struct ShortcutPreferenceRow: View {
     @State private var errorText: String?
     @State private var isRecording = false
     @State private var pendingTakeOver: GlobalShortcut?
+    @State private var pendingHandOver: ShortcutHandOver?
+    @State private var noticeText: String?
 
     init(role: GlobalShortcutRole,
          isEnabled: Bool = true,
@@ -376,7 +379,9 @@ struct ShortcutPreferenceRow: View {
                                                    isRecording = recording
                                                    if recording {
                                                        errorText = nil
+                                                       noticeText = nil
                                                        pendingTakeOver = nil
+                                                       pendingHandOver = nil
                                                    }
                                                },
                                                invalidAction: {
@@ -423,22 +428,30 @@ struct ShortcutPreferenceRow: View {
                 Text(ShortcutRecordingCaption.text(l10n.s, canClear: role.supportsClearing))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if let noticeText {
+                Text(noticeText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if let pendingTakeOver {
                 SystemShortcutTakeOverOffer(shortcut: pendingTakeOver,
                                             onAccept: {
+                                                pendingHandOver?.apply()
+                                                noticeText = pendingHandOver?.notice
+                                                pendingHandOver = nil
                                                 rawValue = pendingTakeOver.storageValue
-                                                SystemShortcutTakeover.setTakeOver(role.storageKey, true, shortcut: pendingTakeOver)
+                                                SystemShortcutTakeover.setTakeOver(role.storageKey, true)
                                                 self.pendingTakeOver = nil
                                                 onChange()
                                             },
                                             onDismiss: {
                                                 self.pendingTakeOver = nil
+                                                pendingHandOver = nil
                                                 errorText = String(format: l10n.s.shortcutConflictFormat, "macOS")
                                             })
             }
         }
-        .onChange(of: l10n.language) { _, _ in errorText = nil }
+        .onChange(of: l10n.language) { _, _ in errorText = nil; noticeText = nil }
     }
 
     private var shortcut: GlobalShortcut {
@@ -454,6 +467,8 @@ struct ShortcutPreferenceRow: View {
         rawValue = GlobalShortcutRole.clearedShortcutStorageValue
         errorText = nil
         pendingTakeOver = nil
+        pendingHandOver = nil
+        noticeText = nil
         SystemShortcutTakeover.setTakeOver(role.storageKey, false)
         onChange()
     }
@@ -462,6 +477,8 @@ struct ShortcutPreferenceRow: View {
         // A cleared combination may now belong to another action. Reset has
         // to pass the same conflict and macOS takeover checks as a new capture.
         pendingTakeOver = nil
+        pendingHandOver = nil
+        noticeText = nil
         save(role.defaultShortcut)
     }
 
@@ -473,13 +490,23 @@ struct ShortcutPreferenceRow: View {
     }
 
     private func save(_ shortcut: GlobalShortcut) {
-        if let conflict = GlobalShortcutRole.conflict(for: shortcut,
-                                                      excluding: role,
-                                                      includeInactive: includeInactiveConflicts) {
-            errorText = String(format: l10n.s.shortcutConflictFormat, conflict.title(l10n.s))
+        noticeText = nil
+        // A combination another Vorssaint shortcut holds moves here; the old
+        // owner gets this row's previous one. Nothing is written until the
+        // save below (or an accepted macOS offer) actually goes through.
+        let handOver: ShortcutHandOver?
+        switch ShortcutHandOver.plan(for: shortcut,
+                                     recordingFor: .role(role),
+                                     previous: self.shortcut,
+                                     previousIsTakenOver: SystemShortcutTakeover.isTakenOver(role.storageKey),
+                                     includeInactiveRoles: includeInactiveConflicts) {
+        case .free: handOver = nil
+        case .handOver(let plan): handOver = plan
+        case .blocked(let owner):
+            errorText = String(format: l10n.s.shortcutConflictFormat, owner)
             return
         }
-        if let conflict = additionalConflict(shortcut) {
+        if handOver == nil, let conflict = additionalConflict(shortcut) {
             errorText = String(format: l10n.s.shortcutConflictFormat, conflict)
             return
         }
@@ -499,13 +526,16 @@ struct ShortcutPreferenceRow: View {
             shortcut: shortcut,
             conflictsWithMacOS: role.supportsTakeOver
                 && SystemShortcutTakeover.conflictsWithMacOS(shortcut, for: role),
-            takenOver: SystemShortcutTakeover.isTakenOver(role.storageKey, for: shortcut),
+            takenOver: SystemShortcutTakeover.isTakenOver(role.storageKey),
             current: GlobalShortcut(storageValue: rawValue)) {
         case .offer:
             pendingTakeOver = shortcut
+            pendingHandOver = handOver
             errorText = nil
             return
         case .save(let clearTakeOver):
+            handOver?.apply()
+            noticeText = handOver?.notice
             rawValue = shortcut.storageValue
             errorText = nil
             if clearTakeOver { SystemShortcutTakeover.setTakeOver(role.storageKey, false) }

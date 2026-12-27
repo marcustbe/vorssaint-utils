@@ -148,10 +148,10 @@ struct PanelWindowLayoutView: View {
                 Button(text.edgeSnapOpenSystemSettings) {
                     NSWorkspace.shared.open(WindowEdgeSnapSupport.desktopAndDockSettingsURL)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
             }
-            Divider()
+            GlassDivider()
             Text(text.caption)
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -169,7 +169,7 @@ struct PanelWindowLayoutView: View {
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
+            GlassDivider()
             Toggle(text.gestureEnable, isOn: $gestureEnabled)
                 .toggleStyle(.checkbox)
                 .controlSize(.small)
@@ -204,7 +204,7 @@ struct PanelWindowLayoutView: View {
                     Label(text.missingPermission, systemImage: "hand.raised.fill")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
             }
         }
@@ -222,9 +222,9 @@ struct PanelWindowLayoutView: View {
         let shown = editingActions ? actions : actions.filter { !hidden.contains($0) }
         if !shown.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                Text(groupTitle.uppercased())
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.tertiary)
+                Text(groupTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
                     ForEach(shown) { action in
                         Button {
@@ -252,7 +252,7 @@ struct PanelWindowLayoutView: View {
                                 .frame(maxWidth: .infinity, minHeight: 28)
                                 .opacity(editingActions && hidden.contains(action) ? 0.45 : 1)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.panelBordered)
                         .controlSize(.small)
                         .disabled(!permissions.accessibility && !editingActions)
                     }

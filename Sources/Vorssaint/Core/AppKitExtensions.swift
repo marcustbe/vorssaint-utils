@@ -18,6 +18,34 @@ extension NSScreen {
         return screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? main
     }
 
+    /// The screen being worked on: the one showing most of the front app's
+    /// front window, else the pointer's. Read off the window server's list,
+    /// so it needs no Accessibility or Screen Recording. A click on an empty
+    /// desktop leaves the file manager in front with no window there, and
+    /// then the pointer decides. While this app is in front, its key window
+    /// (Settings) decides.
+    static var withFocus: NSScreen? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return withMouse }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return NSApp.keyWindow?.screen ?? withMouse
+        }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                 kCGNullWindowID) as? [[String: Any]] ?? []
+        let screens = screens
+        let bounds = screens.map { CGDisplayBounds($0.displayID) }
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  let frame = WindowServerSupport.bounds(from: window),
+                  frame.width >= 40, frame.height >= 40 else { continue }
+            if let index = SwitcherSupport.displayIndex(showingMostOf: frame, displayBounds: bounds) {
+                return screens[index]
+            }
+        }
+        return withMouse
+    }
+
     /// Whether this display is still plugged in. Compared by display id rather
     /// than by object identity: AppKit is free to hand out fresh NSScreen
     /// objects after a display reconfiguration, and this app sees those in
@@ -49,5 +77,21 @@ extension NSScreen {
     /// surface that opens over them.
     static var pointerFrame: CGRect {
         (withMouse ?? screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}
+
+extension NSWindow {
+    private static let featurePrefix = "vorssaint.tool."
+
+    /// The tool this window belongs to, so Command-comma in it opens that
+    /// tool's Settings page. Kept in the window's identifier.
+    var settingsFeature: AppFeature? {
+        get {
+            guard let raw = identifier?.rawValue, raw.hasPrefix(Self.featurePrefix) else { return nil }
+            return AppFeature(rawValue: String(raw.dropFirst(Self.featurePrefix.count)))
+        }
+        set {
+            identifier = newValue.map { NSUserInterfaceItemIdentifier(Self.featurePrefix + $0.rawValue) }
+        }
     }
 }

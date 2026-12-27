@@ -224,6 +224,10 @@ enum KeyboardFeatureTests {
                "forward delete with only Shift still clears the shortcut")
         suite.expect(!GlobalShortcut.clearsShortcut(keyCode: Int64(kVK_Delete), modifiers: recorderModifiers),
                "delete with a real modifier records instead of clearing")
+        suite.expect(GlobalShortcut.clearsShortcut(keyCode: Int64(kVK_Escape), modifiers: []),
+               "escape alone clears the shortcut")
+        suite.expect(!GlobalShortcut.clearsShortcut(keyCode: Int64(kVK_Escape), modifiers: recorderModifiers),
+               "escape with a real modifier records instead of clearing")
         suite.expect(!GlobalShortcut.clearsShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: []),
                "an ordinary key never clears the shortcut")
         suite.expect(GlobalShortcut.finderRenameDefault.isValid

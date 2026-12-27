@@ -15,6 +15,8 @@ struct CutPasteSettings: View {
     @State private var renameError: String?
     @State private var recordingRename = false
     @State private var pendingRenameTakeOver: GlobalShortcut?
+    @State private var pendingRenameHandOver: ShortcutHandOver?
+    @State private var renameNotice: String?
 
     private var renameText: FinderRenameFeatureStrings {
         FeatureStrings.finderRename(l10n.language)
@@ -87,7 +89,9 @@ struct CutPasteSettings: View {
                                 recordingRename = recording
                                 if recording {
                                     renameError = nil
+                                    renameNotice = nil
                                     pendingRenameTakeOver = nil
+                                    pendingRenameHandOver = nil
                                 }
                             },
                             invalidAction: { renameError = l10n.s.shortcutInvalid },
@@ -112,11 +116,18 @@ struct CutPasteSettings: View {
                         Text(ShortcutRecordingCaption.text(l10n.s, canClear: false))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if let renameNotice {
+                        Text(renameNotice)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     if let pendingRenameTakeOver {
                         SystemShortcutTakeOverOffer(
                             shortcut: pendingRenameTakeOver,
                             onAccept: {
+                                pendingRenameHandOver?.apply()
+                                renameNotice = pendingRenameHandOver?.notice
+                                pendingRenameHandOver = nil
                                 renameShortcutRaw = pendingRenameTakeOver.storageValue
                                 SystemShortcutTakeover.setTakeOver(DefaultsKey.finderRenameShortcut, true)
                                 self.pendingRenameTakeOver = nil
@@ -124,6 +135,7 @@ struct CutPasteSettings: View {
                             },
                             onDismiss: {
                                 self.pendingRenameTakeOver = nil
+                                pendingRenameHandOver = nil
                                 renameError = String(format: l10n.s.shortcutConflictFormat, "macOS")
                             }
                         )
@@ -164,12 +176,19 @@ struct CutPasteSettings: View {
     }
 
     private func saveRenameShortcut(_ shortcut: GlobalShortcut) {
-        if let conflict = GlobalShortcutRole.conflict(for: shortcut, excluding: .finderRename) {
-            renameError = String(format: l10n.s.shortcutConflictFormat, conflict.title(l10n.s))
-            return
-        }
-        if let conflict = WindowLayoutService.shared.shortcutConflictTitle(shortcut) {
-            renameError = String(format: l10n.s.shortcutConflictFormat, conflict)
+        renameNotice = nil
+        // A combination another Vorssaint shortcut holds moves here instead
+        // of being refused; nothing is written until the save goes through.
+        let handOver: ShortcutHandOver?
+        switch ShortcutHandOver.plan(for: shortcut,
+                                     recordingFor: .role(.finderRename),
+                                     previous: renameShortcut,
+                                     previousIsTakenOver: SystemShortcutTakeover.isTakenOver(DefaultsKey.finderRenameShortcut),
+                                     includeInactiveRoles: false) {
+        case .free: handOver = nil
+        case .handOver(let plan): handOver = plan
+        case .blocked(let owner):
+            renameError = String(format: l10n.s.shortcutConflictFormat, owner)
             return
         }
         // The offer is the last word on a combination: every other check has
@@ -181,9 +200,12 @@ struct CutPasteSettings: View {
             current: GlobalShortcut(storageValue: renameShortcutRaw)) {
         case .offer:
             pendingRenameTakeOver = shortcut
+            pendingRenameHandOver = handOver
             renameError = nil
             return
         case .save(let clearTakeOver):
+            handOver?.apply()
+            renameNotice = handOver?.notice
             renameShortcutRaw = shortcut.storageValue
             renameError = nil
             if clearTakeOver { SystemShortcutTakeover.setTakeOver(DefaultsKey.finderRenameShortcut, false) }

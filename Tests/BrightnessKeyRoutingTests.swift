@@ -49,17 +49,20 @@ enum BrightnessKeyRoutingTests {
     final class UserDefaults {
         static let standard = UserDefaults()
         var overlay = false
+        var followsFocus = false
         func bool(forKey key: String) -> Bool {
-            key == DefaultsKey.brightnessKeysEnabled || overlay
+            key == DefaultsKey.brightnessKeysEnabled
+                || (key == DefaultsKey.brightnessKeysFollowFocus && followsFocus) || overlay
         }
     }
     enum NotchSupport {
         enum Kind { case brightness }
-        static func routes(_ kind: Kind) -> Bool { false }
+        static var island = false
+        static func routes(_ kind: Kind) -> Bool { island }
     }
     final class NotchService {
         static let shared = NotchService()
-        let showsSystemFeedback = false
+        var showsSystemFeedback: Bool { NotchSupport.island }
     }
     final class SessionActivity {
         static let shared = SessionActivity()
@@ -89,6 +92,9 @@ enum BrightnessKeyRoutingTests {
         var functionKeyStep = BrightnessSupport.KeyStep.standard
         var functionKeysAdjustBrightness = true
         var functionKeysFollowPointer = true
+        var functionKeysFollowFocus = false
+        var focusedWindow: UInt32?
+        func focusedWindowDisplay() -> UInt32? { focusedWindow }
         var functionKeySystemTarget: UInt32? = 1
         var overlayReplacesNativeOSD = false
         var brightnessOSDSupported = true
@@ -126,6 +132,8 @@ enum BrightnessKeyRoutingTests {
             func service() -> Service {
                 NSScreen.current = 1
                 UserDefaults.standard.overlay = false
+                UserDefaults.standard.followsFocus = false
+                NotchSupport.island = false
                 Service.forwardedSteps = 0
                 return Service()
             }
@@ -170,14 +178,19 @@ enum BrightnessKeyRoutingTests {
                          && disconnect.steps == 1,
                          "\(kind): losing a route stops adjustment without leaking half a native key")
 
-            let visibility = service()
-            suite.expect(!press(visibility), "\(kind): a native press begins with the overlay off")
+            let overlaid = service()
             UserDefaults.standard.overlay = true
+            suite.expect(!press(overlaid) && !press(overlaid, down: false) && overlaid.steps == 0,
+                         "\(kind): the overlay leaves the built-in display's press to macOS")
+
+            let visibility = service()
+            suite.expect(!press(visibility), "\(kind): a native press begins with the island off")
+            NotchSupport.island = true
             visibility.overlayReplacesNativeOSD = true
             suite.expect(!press(visibility, repeated: true) && !press(visibility, down: false),
                          "\(kind): showing replacement feedback cannot take a native held key")
             suite.expect(press(visibility), "\(kind): fresh presses can use replacement feedback")
-            UserDefaults.standard.overlay = false
+            NotchSupport.island = false
             visibility.overlayReplacesNativeOSD = false
             suite.expect(press(visibility, repeated: true) && press(visibility, down: false),
                          "\(kind): hiding replacement feedback cannot leak a handled key")
@@ -210,6 +223,23 @@ enum BrightnessKeyRoutingTests {
             suite.expect(press(fine, repeated: true) && press(fine, down: false)
                          && Service.forwardedSteps == 1,
                          "\(kind): changing step size still consumes the original release")
+
+            let focus = service()
+            UserDefaults.standard.followsFocus = true
+            focus.functionKeysFollowFocus = true
+            focus.focusedWindow = 2
+            suite.expect(press(focus) && press(focus, down: false) && focus.steps == 1,
+                         "\(kind): following focus moves the focused window's display, not the pointer's")
+            suite.expect(!mediaKey || focus.focusedDisplayID == 2,
+                         "\(kind): the island's level follows the focused window's display")
+            focus.focusedWindow = nil
+            NSScreen.current = 2
+            suite.expect(press(focus) && press(focus, down: false) && focus.steps == 2,
+                         "\(kind): with no focused window the pointer still decides")
+            focus.focusedWindow = 1
+            suite.expect(!press(focus) && !press(focus, down: false) && focus.steps == 2,
+                         "\(kind): a focused window on the built-in display keeps the system's own keys")
+            UserDefaults.standard.followsFocus = false
 
             let both = service()
             NSScreen.current = 2

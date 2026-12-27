@@ -116,7 +116,7 @@ struct RadialMenuView: View {
             // Glass is glass because of its edge: lit at the top, gone by the
             // bottom. A flat stroke all the way round reads as cut paper.
             .overlay(Circle().strokeBorder(PanelSurface.rimHighlight(for: colorScheme), lineWidth: 1.2))
-            .overlay(Circle().strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.8))
+            .overlay(Circle().glassBorder(.line, lineWidth: 0.8))
             .overlay(sliceGuides)
             .frame(width: RadialMenuLayout.wheelDiameter, height: RadialMenuLayout.wheelDiameter)
             .shadow(color: .black.opacity(colorScheme == .light ? 0.22 : 0.55), radius: 24, y: 8)
@@ -269,12 +269,8 @@ private struct RadialChipView: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(highlighted ? AnyShapeStyle(profileColor)
-                                  : AnyShapeStyle(PanelSurface.raisedFill(for: colorScheme)))
-                .overlay(Circle().strokeBorder(highlighted
-                                               ? Color.clear
-                                               : PanelSurface.raisedBorder(for: colorScheme),
-                                               lineWidth: 0.8))
+                .glassFill(highlighted ? .color(profileColor) : .raised)
+                .overlay(Circle().glassBorder(highlighted ? .clear : .raisedLine, lineWidth: 0.8))
                 // Its own shadow is what puts the chip ON the glass instead of
                 // in it, the way the system's own round toggles sit on theirs.
                 // Pointed at, that shadow takes the wheel's colour, so which

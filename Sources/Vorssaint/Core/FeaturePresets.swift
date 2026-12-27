@@ -94,11 +94,12 @@ extension AppFeature {
              .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce,
              .dockPreview, .dockClick, .shelf:
             return .mouse
-        case .keyboardDebounce, .finderCutPaste, .finderRename, .quitWindowProtection, .musicBlock:
+        case .keyboardDebounce, .sideButtonScroll, .finderCutPaste, .finderRename, .quitWindowProtection, .musicBlock:
             return .keyboard
         // The switcher's tap also takes clicks and scrolls, and the Super key
         // stamps its modifiers on mouse presses from a second tap.
-        case .switcher, .superKey, .textSnippets, .autoQuit:
+        // The App Ring's tap takes keys, modifiers and clicks.
+        case .switcher, .altTab, .superKey, .textSnippets, .autoQuit, .appRing:
             return .inputs
         case .windowLayout:
             let edgeSnapRuns = UserDefaults.standard.bool(forKey: DefaultsKey.windowEdgeSnapEnabled)
@@ -138,11 +139,12 @@ extension AppFeature {
             return UserDefaults.standard.bool(forKey: DefaultsKey.preciseVolumeRollerEnabled)
                 ? .keyboard : .idle
         case .brightness:
-            // Following the pointer, the overlay and a finer step answer the
-            // brightness keys from a tap. Like Accessibility, the island's own
-            // notices are counted under the island.
+            // Following the pointer or focus, the overlay and a finer step
+            // answer the brightness keys from a tap. Like Accessibility, the
+            // island's own notices are counted under the island.
             let defaults = UserDefaults.standard
             return defaults.bool(forKey: DefaultsKey.brightnessKeysEnabled)
+                || defaults.bool(forKey: DefaultsKey.brightnessKeysFollowFocus)
                 || defaults.bool(forKey: DefaultsKey.brightnessOSDEnabled)
                 || (defaults.bool(forKey: DefaultsKey.displayVolumeEnabled)
                     && defaults.bool(forKey: DefaultsKey.displayVolumeKeysEnabled))
@@ -151,10 +153,13 @@ extension AppFeature {
                 ? .keyboard : .idle
         case .mouseAcceleration, .spacesOrder, .pastePlain, .finderNewFile, .soundOutputSwitcher, .audioPriority, .micMute,
              .bluetoothSleep, .keepAwake, .quickLauncher, .quickToggles, .quitApps, .colorPicker,
-             .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
-             .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
+             .capture, .cleaningMode, .screenOff, .emojiPicker, .teleprompter, .terminal, .mediaTools, .cleaner, .uninstaller, .homebrew,
+             .cameraPreview, .trackpadToggle, .trackpadFlip, .audioDownload, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
              .diskImageInstaller, .killProcess, .portManager:
             return .idle
+        // A real-time audio callback runs while Booth Mic is on.
+        case .boothMic:
+            return .periodic
         case .appUpdates:
             // The list is on demand; only a background schedule keeps a timer.
             return AppUpdatesSupport.CheckFrequency.sanitized(

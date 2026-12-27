@@ -3493,7 +3493,6 @@ enum CommandBarTerminationContract {
     }
     class Fixture {
         typealias ScreenRecorderService = Recorder
-        typealias ScreenCaptureService = ScreenshotCountdownTests.ScreenCaptureService
         typealias NSApplication = Application
         typealias CommandBarService = Bar
         typealias NotchService = CommandBarInputSourceContract.Island
@@ -3556,14 +3555,9 @@ enum CommandBarTerminationContract {
         suite.expect(Bar.instance == nil && CommandBarInputSourceContract.Island.instance == nil,
                      "idle quit leaves an unavailable bar and island unloaded")
         let (host, app) = reset(borrowed: true)
-        let capture = ScreenshotCountdownTests.ScreenCaptureService.shared
-        var captured = false
-        capture.performAfterDelay(3) { captured = true }
         suite.expect(host.applicationShouldTerminate(app) == .terminateLater
                      && CommandBarInputSourceContract.Sources.selected.isEmpty && app.replies.isEmpty,
                      "a quit request returns before restoring its input source or replying")
-        for _ in 0..<3 { ScreenshotCountdownTests.Clock.main.advance() }
-        suite.expect(!captured && capture.countdown == nil, "quitting cancels a screenshot before an asynchronous reply")
         suite.expect(host.applicationShouldTerminate(app) == .terminateLater,
                      "a repeated quit waits for the same pending restoration")
         awaitReply(app)

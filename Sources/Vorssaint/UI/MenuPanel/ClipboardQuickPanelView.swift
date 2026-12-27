@@ -2,14 +2,14 @@
 // Copyright (C) 2026 Vorssaint
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ClipboardQuickPanelView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var history = ClipboardHistoryService.shared
     @AppStorage(DefaultsKey.clipboardHistoryShowSourceAppIcons) private var showSourceAppIcons = false
     @FocusState private var searchFocused: Bool
-    @AppStorage(DefaultsKey.liquidGlassEnabled) private var liquidGlassEnabled = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var previewSelection = QuickPreviewSelection()
     @State private var previewIsEditing = false
     @State private var clearingIDs: [UUID: Date]?
@@ -40,28 +40,31 @@ struct ClipboardQuickPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            if layout == .list { Divider() }
+            if layout == .list {
+                GlassDivider()
+                    .padding(.horizontal, 20)
+            }
             HStack(spacing: 0) {
                 content
                 if history.quickPreviewPresented, layout == .list {
-                    Divider()
+                    GlassDivider(vertical: true)
                     QuickPreviewPane(text: text,
                                      selection: previewSelection,
-                                     isEditing: $previewIsEditing,
-                                     onClose: { history.setQuickPreviewPresented(false) })
+                                     isEditing: $previewIsEditing)
                         .frame(width: 280)
                         .transition(.opacity)
                 }
             }
-            if layout == .list {
-                Divider()
-                footer
+            // Only a multi-select pick needs a bar at the bottom; otherwise
+            // the list simply fades out at the window's edge.
+            if layout == .list, history.quickBatchCount > 0 {
+                GlassDivider()
+                batchBar
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { panelBackground }
-        .clipShape(RoundedRectangle(cornerRadius: layout == .cards ? Self.shelfCornerRadius : 0,
-                                    style: .continuous))
+        .background { HUDBackdrop(cornerRadius: cornerRadius, contrast: .high) }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
             previewSelection.select(history.selectedQuickEntryID)
@@ -83,22 +86,11 @@ struct ClipboardQuickPanelView: View {
         }
     }
 
+    private static let windowCornerRadius: CGFloat = 26
     private static let shelfCornerRadius: CGFloat = 24
 
-    /// The shelf follows the app's Liquid Glass choice, like its other
-    /// panels; without it, and for the list, the system material.
-    @ViewBuilder
-    private var panelBackground: some View {
-        if layout == .cards {
-            if HUDBackdrop.drawsLiquidGlass(enabled: liquidGlassEnabled, reduceTransparency: reduceTransparency) {
-                HUDBackdrop(cornerRadius: Self.shelfCornerRadius)
-            } else {
-                RoundedRectangle(cornerRadius: Self.shelfCornerRadius, style: .continuous)
-                    .fill(.regularMaterial)
-            }
-        } else {
-            Rectangle().fill(.regularMaterial)
-        }
+    private var cornerRadius: CGFloat {
+        layout == .cards ? Self.shelfCornerRadius : Self.windowCornerRadius
     }
 
     @ViewBuilder
@@ -132,12 +124,12 @@ struct ClipboardQuickPanelView: View {
         Menu {
             Toggle(text.previewLabel, isOn: Binding(get: { history.quickPreviewPresented },
                                                     set: { history.setQuickPreviewPresented($0) }))
-            Divider()
+            Divider()  // glass-fill: a menu separator, drawn by the menu
             Button(text.clearRecent, role: .destructive) {
                 clearingIDs = history.recentEntriesSnapshot
             }
             .disabled(history.recentEntries.isEmpty)
-            Divider()
+            Divider()  // glass-fill: a menu separator, drawn by the menu
             Button(l10n.s.menuSettings) { history.openClipboardSettings() }
             Button(l10n.s.menuClose) { history.hideHistoryWindow() }
         } label: {
@@ -194,49 +186,57 @@ struct ClipboardQuickPanelView: View {
             }
         }
         .frame(height: 28)
-        .background(Capsule(style: .continuous).fill(Color.primary.opacity(searchIsOpen ? 0.07 : 0)))
+        .background(Capsule(style: .continuous).glassFill(searchIsOpen ? .hover : .clear))
         .animation(.easeOut(duration: 0.15), value: searchIsOpen)
     }
 
+    /// Spotlight's header: the clipboard symbol, a large bare search field,
+    /// then the sidebar toggle and a … menu. Esc or a click outside closes.
     private var listToolbar: some View {
-        HStack(spacing: 8) {
-            TextField(text.search, text: $history.quickQuery)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
-            previewButton
-            closeButton
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-    }
-
-    private var previewButton: some View {
-        Button {
-            history.toggleQuickPreview()
-        } label: {
-            Label(text.previewLabel,
-                  systemImage: history.quickPreviewPresented ? "sidebar.right" : "eye")
-                .foregroundStyle(history.quickPreviewPresented ? Color.accentColor : Color.secondary)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(history.selectedQuickEntry == nil && !history.quickPreviewPresented)
-        .help(text.previewLabel)
-        .accessibilityLabel(text.previewLabel)
-    }
-
-    private var closeButton: some View {
-        Button {
-            history.hideHistoryWindow()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 10.5, weight: .semibold))
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 20))
                 .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            TextField(text.search, text: $history.quickQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 22))
+                .focused($searchFocused)
+            Button {
+                history.toggleQuickPreview()
+            } label: {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(PanelHoverButtonStyle(cornerRadius: 15))
+            .disabled(history.selectedQuickEntry == nil && !history.quickPreviewPresented)
+            .help(text.previewLabel)
+            .accessibilityLabel(text.previewLabel)
+            Menu {
+                Button(text.clearRecent, role: .destructive) {
+                    clearingIDs = history.recentEntriesSnapshot
+                }
+                .disabled(history.recentEntries.isEmpty)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+            }
+            // A borderless menu draws its own darker glyph with no hover; as a
+            // button it matches the sidebar toggle beside it.
+            .menuStyle(.button)
+            .buttonStyle(PanelHoverButtonStyle(cornerRadius: 15))
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
-        .buttonStyle(.plain)
-        .help(l10n.s.menuClose)
-        .accessibilityLabel(l10n.s.menuClose)
+        .padding(.leading, 20)
+        .padding(.trailing, 14)
+        .frame(height: 60)
+        .modifier(ClipboardClearRecentConfirmation(entryIDs: $clearingIDs))
     }
 
     @ViewBuilder
@@ -262,8 +262,15 @@ struct ClipboardQuickPanelView: View {
                                 }
                             }
                             .padding(.horizontal, 10)
-                            .padding(.bottom, Self.listVerticalInset)
+                            .padding(.bottom, Self.bottomFadeHeight)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .mask {
+                            VStack(spacing: 0) {
+                                Rectangle()
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: Self.bottomFadeHeight)
+                            }
                         }
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -317,6 +324,7 @@ struct ClipboardQuickPanelView: View {
     private static let eagerRowLimit = 300
 
     private static let listVerticalInset: CGFloat = 6
+    private static let bottomFadeHeight: CGFloat = 16
     private static let listInset: CGFloat = 20
     private static let cardSpacing: CGFloat = 18
 
@@ -343,12 +351,12 @@ struct ClipboardQuickPanelView: View {
             let pinned = history.pinnedEntries
             let recent = history.recentEntries
             if layout == .list {
-                rows(title: text.pinned, entries: pinned, context: context)
-                rows(title: text.recent, entries: recent, followsSection: !pinned.isEmpty, context: context)
+                rows(title: nil, entries: pinned, context: context)
+                rows(title: nil, entries: recent, context: context)
             } else {
                 cards(pinned, context: context)
                 if !pinned.isEmpty, !recent.isEmpty {
-                    Divider().frame(height: QuickEntryView.cardSize.height - 24)
+                    GlassDivider(vertical: true).frame(height: QuickEntryView.cardSize.height - 24)
                 }
                 cards(recent, context: context)
             }
@@ -387,26 +395,16 @@ struct ClipboardQuickPanelView: View {
     private func rows(title: String?, entries: [ClipboardHistoryEntry],
                       followsSection: Bool = false, context: RenderContext) -> some View {
         if !entries.isEmpty {
-            if followsSection {
-                Divider()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
-            }
             if let title {
-                Text(title.uppercased())
-                    .font(.system(size: 9.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .tracking(0.6)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .padding(.top, followsSection ? 10 : 4)
+                    .padding(.bottom, 4)
             }
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            ForEach(entries) { entry in
                 entryView(entry, context: context)
-                if index < entries.count - 1 {
-                    Divider()
-                        .padding(.leading, 43)
-                        .padding(.trailing, 8)
-                }
             }
         }
     }
@@ -452,38 +450,22 @@ struct ClipboardQuickPanelView: View {
     }
 
 
-    private var footer: some View {
+    private var batchBar: some View {
         HStack(spacing: 8) {
-            if history.quickBatchCount > 0 {
-                Button(String(format: text.pasteSelectedFormat, history.quickBatchCount)) {
-                    history.copySelectedQuickEntry()
-                }
-                .buttonStyle(.borderedProminent)
-                Button(String(format: text.copySelectedFormat, history.quickBatchCount)) {
-                    history.copySelectedQuickEntryOnly()
-                }
-                Button(String(format: text.deleteSelectedFormat, history.quickBatchCount), role: .destructive) {
-                    history.removeSelectedQuickEntries()
-                }
-                Button(text.clearSelection) {
-                    history.clearQuickBatchSelection()
-                }
-            } else {
-                Button {
-                    clearingIDs = history.recentEntriesSnapshot
-                } label: {
-                    Label(text.clearRecent, systemImage: "trash")
-                }
-                .disabled(history.recentEntries.isEmpty)
-                .modifier(ClipboardClearRecentConfirmation(entryIDs: $clearingIDs))
+            Button(String(format: text.pasteSelectedFormat, history.quickBatchCount)) {
+                history.copySelectedQuickEntry()
+            }
+            .buttonStyle(.borderedProminent)
+            Button(String(format: text.copySelectedFormat, history.quickBatchCount)) {
+                history.copySelectedQuickEntryOnly()
+            }
+            Button(String(format: text.deleteSelectedFormat, history.quickBatchCount), role: .destructive) {
+                history.removeSelectedQuickEntries()
+            }
+            Button(text.clearSelection) {
+                history.clearQuickBatchSelection()
             }
             Spacer()
-            HStack(spacing: 5) {
-                Image(systemName: "doc.on.clipboard")
-                Text("\(history.entries.count)")
-            }
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.secondary)
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
@@ -514,7 +496,6 @@ private struct QuickPreviewPane: View {
     let text: ClipboardFeatureStrings
     @ObservedObject var selection: QuickPreviewSelection
     @Binding var isEditing: Bool
-    let onClose: () -> Void
     @ObservedObject private var history = ClipboardHistoryService.shared
 
     var body: some View {
@@ -523,8 +504,7 @@ private struct QuickPreviewPane: View {
                                         preferredID: selection.entryID,
                                         visibleEntries: history.filteredQuickEntries,
                                         selectedEntry: history.selectedQuickEntry),
-                                     isEditing: $isEditing,
-                                     onClose: onClose)
+                                     isEditing: $isEditing)
     }
 }
 
@@ -549,6 +529,7 @@ private struct QuickEntryView: View, Equatable {
     let presentationID: UUID
     let language: AppLanguage
     let previewSelection: QuickPreviewSelection
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var previewIsEditingHere = false
     /// The pane follows a row only once the pointer has rested on it: while
@@ -624,35 +605,163 @@ private struct QuickEntryView: View, Equatable {
         .onTapGesture { activate(entry) }
     }
 
+    /// Spotlight's row: what was copied with the app's badge, a title and a
+    /// quiet subtitle, and a round copy button that is always there, so hover
+    /// never moves anything. A click on the row pastes; the button only copies.
+    /// The keyboard's pick is filled with the accent.
     private var row: some View {
-        HStack(alignment: .center, spacing: 9) {
-            selectionButton
-            if showSourceAppIcons, let app = sourceApp {
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                history.toggleQuickBatchSelection(entry)
+            } label: {
+                rowIcon
+            }
+            .buttonStyle(.plain)
+            .help(isBatchSelected ? text.unselectMultiple : (sourceApp?.name ?? text.selectMultiple))
+            VStack(alignment: .leading, spacing: 2) {
+                if let note = entry.note {
+                    SearchHighlightText.text(note, tokens: tokens, fontSize: 12)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                rowTitle
+                rowSubtitle
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                history.copyOnlyQuickEntry(entry)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().glassFill(isSelected ? GlassFill(light: 0.25, dark: 0.25, lifts: true)
+                                                   : .hover))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(text.copy)
+            .accessibilityLabel(text.copy)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .glassFill(listRowFill)
+        )
+    }
+
+    private var listRowFill: GlassFill {
+        if isSelected { return .color(.accentColor) }
+        if isBatchSelected { return .accent(isHovered ? 0.17 : 0.13) }
+        return isHovered ? .hover : .clear
+    }
+
+    /// A text document for text, a file's own icon, or a picture's thumbnail,
+    /// with the source app's icon as a badge in the corner.
+    private var rowIcon: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if isBatchSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                } else if let picture = rowPicture {
+                    ClipboardThumbnailImage(source: picture.source, aspectRatio: picture.aspectRatio,
+                                            contentMode: .fill)
+                        .frame(width: 32, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    Image(nsImage: fileIcon(for: entry) ?? Self.textDocumentIcon)
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                }
+            }
+            .frame(width: 36, height: 36)
+            if !isBatchSelected, showSourceAppIcons, let app = sourceApp {
                 Image(nsImage: app.icon)
                     .resizable()
-                    .frame(width: 18, height: 18)
-                    .help(app.name)
-                    .accessibilityLabel(app.name)
+                    .frame(width: 16, height: 16)
+                    .offset(x: 2, y: 2)
             }
-            contentWithNote { entryBody(entry) }
-            Spacer(minLength: 8)
-            entryTrailing(entry, isHovered: isHovered)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(minHeight: 48)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(rowBackground(isSelected: isSelected,
-                                    isBatchSelected: isBatchSelected,
-                                    isHovered: isHovered))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(isBatchSelected ? Color.accentColor.opacity(0.38)
-                              : isSelected ? Color.accentColor.opacity(0.24) : Color.clear,
-                              lineWidth: 1)
-        )
+        .frame(width: 36, height: 36)
+    }
+
+    private static let textDocumentIcon = NSWorkspace.shared.icon(for: .plainText)
+
+    private var rowPicture: (source: ClipboardImageStore.ThumbnailSource, aspectRatio: CGFloat?)? {
+        if entry.kind == .image, let name = entry.imageFile {
+            return (.stored(name: name), entry.imageAspectRatio)
+        }
+        if entry.kind == .files, entry.filePaths.count == 1, let path = entry.filePaths.first,
+           ClipboardImageStore.isImageFile(atPath: path) {
+            return (.file(path: path), ClipboardImageStore.imageAspectRatio(atPath: path))
+        }
+        return nil
+    }
+
+    private var rowTitle: some View {
+        let title: String
+        var titleTokens = tokens
+        switch entry.kind {
+        case .text: title = entry.preview
+        case .image: title = text.imageEntryLabel
+        case .files:
+            title = fileTitle(entry)
+            // A count of several files is no text the search reads.
+            if entry.filePaths.count > 1 { titleTokens = [] }
+        }
+        return HStack(spacing: 6) {
+            if let color = entry.color {
+                ColorSwatch(color: color, size: 13)
+            }
+            SearchHighlightText.text(title, tokens: titleTokens, fontSize: 14)
+                .font(.system(size: 14))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .lineLimit(1)
+                .truncationMode(entry.kind == .text ? .tail : .middle)
+        }
+        .help(entry.kind == .files ? entry.filePaths.joined(separator: "\n") : "")
+    }
+
+    /// What it is (a picture's size, the files, or the app it came from),
+    /// when it was copied, and its ⌘ shortcut.
+    private var rowSubtitle: some View {
+        HStack(spacing: 0) {
+            if entry.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.trailing, 4)
+            }
+            if let detail = rowDetail {
+                Text(detail + " · ")
+            }
+            Text(entry.copiedAt, style: .time)
+            if let shortcutIndex {
+                Text("  ⌘\(shortcutIndex + 1)")
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(isSelected ? Color.white.opacity(0.75) : Color.secondary)
+        .lineLimit(1)
+    }
+
+    private var rowDetail: String? {
+        switch entry.kind {
+        case .image:
+            return entry.imageDimensionsLabel.isEmpty ? sourceApp?.name : entry.imageDimensionsLabel
+        case .files:
+            if let path = entry.filePaths.first, entry.filePaths.count == 1,
+               let dimensions = ClipboardImageStore.imageDimensionsLabel(atPath: path) {
+                return "\(text.imageEntryLabel) · \(dimensions)"
+            }
+            return entry.filePaths.count > 1 ? entry.preview : sourceApp?.name
+        case .text:
+            return sourceApp?.name
+        }
     }
 
     /// A card: a header in the source app's color naming the kind and the
@@ -677,7 +786,7 @@ private struct QuickEntryView: View, Equatable {
             }
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)) // glass-fill: on the card, not the glass
         .shadow(color: .black.opacity(isHovered ? 0.22 : 0.12), radius: isHovered ? 8 : 4,
                 y: isHovered ? 3 : 1.5)
         .overlay {
@@ -694,9 +803,7 @@ private struct QuickEntryView: View, Equatable {
         Button {
             history.toggleQuickBatchSelection(entry)
         } label: {
-            leadingMarker(entry: entry,
-                          isBatchSelected: isBatchSelected,
-                          isHovered: isHovered)
+            leadingMarker(entry: entry, isBatchSelected: isBatchSelected)
         }
         .buttonStyle(.plain)
         .help(isBatchSelected ? text.unselectMultiple : text.selectMultiple)
@@ -744,9 +851,6 @@ private struct QuickEntryView: View, Equatable {
 
     private var cardHoverActions: some View {
         HStack(spacing: 4) {
-            if entry.kind == .image, AppFeature.screenshot.isAvailable {
-                headerAction("pencil", help: text.edit) { history.editImage(entry) }
-            }
             headerAction("doc.on.doc", help: text.copy) { history.copyOnlyQuickEntry(entry) }
             Menu {
                 entryActions(entry)
@@ -754,7 +858,7 @@ private struct QuickEntryView: View, Equatable {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .bold))
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous)) // glass-fill: on the card, not the glass
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -768,7 +872,7 @@ private struct QuickEntryView: View, Equatable {
             Image(systemName: symbol)
                 .font(.system(size: 10.5, weight: .bold))
                 .frame(width: 24, height: 24)
-                .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous)) // glass-fill: on the card, not the glass
         }
         .buttonStyle(.plain)
         .help(help)
@@ -942,9 +1046,21 @@ private struct QuickEntryView: View, Equatable {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
     }
 
-    /// A row keeps its picture small, a card gives it the room it has.
-    private var pictureMaxSize: CGSize {
-        isRow ? CGSize(width: 240, height: 120) : CGSize(width: CGFloat.infinity, height: .infinity)
+    /// Every picture takes the same small box in the list, so a tall
+    /// screenshot doesn't make its row tall; a card gives it the room it has.
+    private static let rowThumbnailSize = CGSize(width: 40, height: 28)
+
+    @ViewBuilder
+    private func picture(_ source: ClipboardImageStore.ThumbnailSource, aspectRatio: CGFloat?) -> some View {
+        if isRow {
+            ClipboardThumbnailImage(source: source, aspectRatio: aspectRatio, contentMode: .fill)
+                .frame(width: Self.rowThumbnailSize.width, height: Self.rowThumbnailSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else {
+            ClipboardThumbnailImage(source: source, aspectRatio: aspectRatio)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
     }
 
     @ViewBuilder
@@ -984,10 +1100,7 @@ private struct QuickEntryView: View, Equatable {
         case .image:
             pictureStack {
                 if let name = entry.imageFile {
-                    ClipboardThumbnailImage(source: .stored(name: name),
-                                            aspectRatio: entry.imageAspectRatio)
-                        .frame(maxWidth: pictureMaxSize.width, maxHeight: pictureMaxSize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    picture(.stored(name: name), aspectRatio: entry.imageAspectRatio)
                 }
                 SearchHighlightText.text("\(text.imageEntryLabel) · \(entry.imageDimensionsLabel)",
                                          tokens: tokens, fontSize: 11.5)
@@ -1001,10 +1114,7 @@ private struct QuickEntryView: View, Equatable {
                let path = entry.filePaths.first,
                ClipboardImageStore.isImageFile(atPath: path) {
                 pictureStack {
-                    ClipboardThumbnailImage(source: .file(path: path),
-                                            aspectRatio: ClipboardImageStore.imageAspectRatio(atPath: path))
-                        .frame(maxWidth: pictureMaxSize.width, maxHeight: pictureMaxSize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    picture(.file(path: path), aspectRatio: ClipboardImageStore.imageAspectRatio(atPath: path))
                     VStack(alignment: .leading, spacing: 2) {
                         SearchHighlightText.text(entry.fileNames.first ?? entry.preview, tokens: tokens, fontSize: 12)
                             .font(.system(size: 12))
@@ -1042,60 +1152,41 @@ private struct QuickEntryView: View, Equatable {
         }
     }
 
+    /// A card's header end: its actions on hover, else the pin when the
+    /// app's or the file's icon took the pin's place on the left.
     @ViewBuilder
     private func entryTrailing(_ entry: ClipboardHistoryEntry, isHovered: Bool) -> some View {
         if isHovered {
-            HStack(spacing: 4) {
-                if ClipboardHistoryImageSupport.canEdit(entry), AppFeature.screenshot.isAvailable {
-                    Button { history.editImage(entry) } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 24, height: 24)
-                            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .help(text.edit)
-                    .accessibilityLabel(text.edit)
-                }
-                Button {
-                    history.copyOnlyQuickEntry(entry)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .help(text.copy)
-                Menu {
-                    entryActions(entry)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-            }
-        } else if isRow {
-            // A card shows these in its footer.
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(entry.copiedAt, style: .time)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
-                if let shortcutIndex {
-                    Text("⌘\(shortcutIndex + 1)")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            hoverActions(entry)
         } else if entry.isPinned, sourceApp != nil || showsFileIcon {
-            // The app's or the file's icon took the pin's place on the left.
             Image(systemName: "pin.fill")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
+        }
+    }
+
+
+    private func hoverActions(_ entry: ClipboardHistoryEntry) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                history.copyOnlyQuickEntry(entry)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(PanelHoverButtonStyle(cornerRadius: 12))
+            .help(text.copy)
+            Menu {
+                entryActions(entry)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 24, height: 24)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
     }
 
@@ -1114,7 +1205,7 @@ private struct QuickEntryView: View, Equatable {
         Button(text.previewLabel) {
             history.previewQuickEntry(entry)
         }
-        Divider()
+        Divider()  // glass-fill: a context menu separator, drawn by the menu
         Button(entry.isPinned ? text.unpin : text.pin) {
             history.togglePin(entry)
         }
@@ -1127,7 +1218,7 @@ private struct QuickEntryView: View, Equatable {
             history.move(entry, .down)
         }
         .disabled(!canReorderEntries || !history.canMove(entry, .down))
-        Divider()
+        Divider()  // glass-fill: a context menu separator, drawn by the menu
         Button(text.delete, role: .destructive) {
             history.remove(entry)
         }
@@ -1161,18 +1252,12 @@ private struct QuickEntryView: View, Equatable {
 
     @ViewBuilder
     private func leadingMarker(entry: ClipboardHistoryEntry,
-                               isBatchSelected: Bool,
-                               isHovered: Bool) -> some View {
+                               isBatchSelected: Bool) -> some View {
         if isBatchSelected {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 25, height: 25)
-        } else if isHovered {
-            Image(systemName: "circle")
-                .foregroundStyle(Color.accentColor.opacity(0.7))
-                .frame(width: 25, height: 25)
-        } else if !isRow, let app = sourceApp, !showsFileIcon {
-            // A row keeps the kind's symbol, as the list always showed.
+        } else if !isRow || showSourceAppIcons, let app = sourceApp, !showsFileIcon {
             Image(nsImage: app.icon)
                 .resizable()
                 .frame(width: 18, height: 18)
@@ -1215,10 +1300,10 @@ private struct QuickEntryView: View, Equatable {
 
     private func rowBackground(isSelected: Bool,
                                isBatchSelected: Bool,
-                               isHovered: Bool) -> Color {
-        if isBatchSelected { return Color.accentColor.opacity(isHovered ? 0.17 : 0.13) }
-        if isSelected { return Color.accentColor.opacity(isHovered ? 0.13 : 0.09) }
-        if isHovered { return Color.primary.opacity(0.055) }
+                               isHovered: Bool) -> GlassFill {
+        if isBatchSelected { return .accent(isHovered ? 0.17 : 0.13) }
+        if isSelected { return .selected }
+        if isHovered { return GlassFill(light: 0.05, dark: 0.07) }
         return .clear
     }
 }
@@ -1227,9 +1312,8 @@ private struct QuickEntryView: View, Equatable {
 /// `scrollBounceBehavior` still bounces once the content is larger than the
 /// view, and neither the list nor the strip of cards has anything to show
 /// past its ends.
-private struct ScrollBounceDisabler: NSViewRepresentable {
+struct ScrollBounceDisabler: NSViewRepresentable {
     var turnsVerticalWheel = false
-
     func makeNSView(context: Context) -> BounceDisablingView { BounceDisablingView() }
     func updateNSView(_ view: BounceDisablingView, context: Context) {
         view.turnsVerticalWheel = turnsVerticalWheel
@@ -1237,12 +1321,14 @@ private struct ScrollBounceDisabler: NSViewRepresentable {
     }
 
     final class BounceDisablingView: NSView {
+        private weak var observed: NSScrollView?
+        private var observations: [NSKeyValueObservation] = []
+
         /// The strip of cards only scrolls sideways, so a mouse wheel's up
         /// and down moves it along. Trackpad swipes that already go sideways
         /// pass through untouched.
         var turnsVerticalWheel = false
         private var wheelMonitor: Any?
-
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let wheelMonitor {
@@ -1276,9 +1362,22 @@ private struct ScrollBounceDisabler: NSViewRepresentable {
             // The scroll view is an ancestor only once SwiftUI has placed
             // this view, which is after the current layout pass.
             DispatchQueue.main.async { [weak self] in
-                guard let scrollView = self?.enclosingScrollView else { return }
+                guard let self, let scrollView = self.enclosingScrollView else { return }
                 scrollView.verticalScrollElasticity = .none
                 scrollView.horizontalScrollElasticity = .none
+                guard self.observed !== scrollView else { return }
+                self.observed = scrollView
+                // SwiftUI sets the bounce back on a later update of its own
+                // (seen in the scratchpad's sidebar about a second in), so it
+                // is held off for as long as this view is there.
+                self.observations = [
+                    scrollView.observe(\.verticalScrollElasticity) { view, _ in
+                        if view.verticalScrollElasticity != .none { view.verticalScrollElasticity = .none }
+                    },
+                    scrollView.observe(\.horizontalScrollElasticity) { view, _ in
+                        if view.horizontalScrollElasticity != .none { view.horizontalScrollElasticity = .none }
+                    }
+                ]
             }
         }
     }

@@ -21,7 +21,6 @@ struct RecentCapturesView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var history = RecentCaptureService.shared
     @Environment(\.notchPresentation) private var inNotch
-    @Environment(\.notchSettingsPreview) private var settingsPreview
     @State private var confirmingClear = false
 
     var onClose: (() -> Void)?
@@ -37,9 +36,8 @@ struct RecentCapturesView: View {
 
     static func visible(_ entries: [RecentCaptureEntry]) -> [RecentCaptureEntry] {
         entries.filter { entry in
-            entry.kind == .screenshot
-                ? AppFeature.screenshot.isAvailable
-                : AppFeature.screenRecorder.isAvailable
+            // Screenshot entries belonged to the removed screenshot tool.
+            entry.kind == .recording && AppFeature.screenRecorder.isAvailable
         }
     }
 
@@ -49,9 +47,6 @@ struct RecentCapturesView: View {
             content
         }
         .onAppear { history.reload() }
-        .onChange(of: visibleEntries.contains { $0.kind == .screenshot }, initial: true) { _, hasImages in
-            if hasImages && !settingsPreview { history.prepareForCopy() }
-        }
         .confirmationDialog(text.clear,
                             isPresented: $confirmingClear,
                             titleVisibility: .visible) {
@@ -171,27 +166,13 @@ struct RecentCapturesView: View {
                     .controlSize(.mini)
                     .help(title)
                     .accessibilityLabel(title)
-                    if entry.kind == .screenshot {
-                        let copy = FeatureStrings.screenshot(l10n.language).copyButton
-                        Button {
-                            history.copy(entry)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .help(copy)
-                        .accessibilityLabel(copy)
-                        .disabled(history.copyChangeCount == nil)
-                    }
                     Button {
                         history.remove(entry)
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panelBordered)
                     .controlSize(.mini)
                     .help(text.remove)
                     .accessibilityLabel(text.remove)
@@ -206,7 +187,7 @@ struct RecentCapturesView: View {
     private func preview(_ entry: RecentCaptureEntry, width: CGFloat) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.black.opacity(0.13))
+                .glassFill(.primary(0.1))
             if let image = history.thumbnail(for: entry) {
                 Image(nsImage: image)
                     .resizable()
@@ -222,7 +203,7 @@ struct RecentCapturesView: View {
         .frame(width: width, height: 68)
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                .glassBorder(.primary(0.1), lineWidth: 1)
         )
     }
 }

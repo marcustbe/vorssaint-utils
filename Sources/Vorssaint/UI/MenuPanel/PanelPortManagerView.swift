@@ -87,7 +87,7 @@ struct PanelPortManagerView: View {
             }
             HStack(spacing: 6) {
                 TextField(strings.filter, text: $service.query)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.panel)
                     .font(.system(size: 11))
                 Button {
                     service.refresh()
@@ -96,7 +96,7 @@ struct PanelPortManagerView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 24, height: 22)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(strings.refresh)
             }
@@ -169,7 +169,7 @@ struct PanelPortManagerView: View {
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4).padding(.vertical, 1.5)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .glassBackground(.primary(0.08), in: Capsule())
                     if PortManagerSupport.listensOnAllInterfaces(entry.address) {
                         PortManagerAllInterfacesBadge(strings: strings, fontSize: 8.5, showsLabel: false)
                     }
@@ -187,11 +187,11 @@ struct PanelPortManagerView: View {
             if AppFeature.killProcess.isAvailable {
                 HStack(spacing: 4) {
                     Button(strings.kill) { confirmTermination(entry, force: false) }
-                        .buttonStyle(.bordered).controlSize(.mini)
+                        .buttonStyle(.panelBordered).controlSize(.mini)
                         .disabled(entry.startedAt == nil
                                   || KillProcessService.isProtected(pid: entry.pid, name: entry.processName))
                     Button { confirmTermination(entry, force: true) } label: { Image(systemName: "bolt.fill") }
-                        .buttonStyle(.bordered).controlSize(.mini)
+                        .buttonStyle(.panelBordered).controlSize(.mini)
                         .accessibilityLabel(strings.forceKill)
                         .disabled(entry.startedAt == nil
                                   || KillProcessService.isProtected(pid: entry.pid, name: entry.processName))
@@ -200,7 +200,7 @@ struct PanelPortManagerView: View {
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+        .glassBackground(.primary(0.03), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .contextMenu {
             PortManagerRowActions(entry: entry, language: l10n.language)

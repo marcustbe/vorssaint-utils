@@ -1091,6 +1091,25 @@ enum MixerRoutingSupport {
         return placed
     }
 
+    /// Connected devices the list has not ranked, minus those the user removed.
+    static func unrankedPriorityUIDs(availableUIDs: [String],
+                                     in list: [String],
+                                     removed: [String]) -> [String] {
+        availableUIDs.filter { !list.contains($0) && !removed.contains($0) }
+    }
+
+    /// The list and the removed devices after taking one device out. A
+    /// connected device is remembered as removed, or it would rejoin at once.
+    /// A disconnected one is only forgotten, so it joins as new if it returns.
+    static func removingPriorityDevice(_ uid: String,
+                                       from list: [String],
+                                       removed: [String],
+                                       isAvailable: Bool) -> (list: [String], removed: [String]) {
+        guard list.contains(uid) else { return (list, removed) }
+        return (list.filter { $0 != uid },
+                isAvailable ? removed.filter { $0 != uid } + [uid] : removed)
+    }
+
     /// The reported AirPlay session UIDs have the form <receiver UUID>-<session number>-Audio.
     /// Unknown UID formats stay separate and can be removed manually.
     private static func airPlayReceiverID(in uid: String) -> UUID? {
@@ -1145,6 +1164,19 @@ enum MixerRoutingSupport {
                                           currentUIDs: Set<String>) -> Bool {
         guard let previousUIDs else { return false }
         return previousUIDs != currentUIDs
+    }
+
+    /// How long after hardware changed the default input is still macOS'
+    /// doing. AirPods that connect can drop the default input to none and
+    /// take it again a few seconds later without leaving the device list, so
+    /// no connection event covers that second switch.
+    static let inputReclaimWindow: TimeInterval = 5
+
+    /// Whether a new default input inside that window goes back to priority's
+    /// choice. Later changes are his own and stay.
+    static func reclaimsInput(currentUID: String?, targetUID: String?,
+                              now: TimeInterval, windowEnd: TimeInterval) -> Bool {
+        now < windowEnd && currentUID != nil && shouldSwitchToDevice(targetUID: targetUID, currentUID: currentUID)
     }
 
     static func resolveInputDevice(preferredUID: String?,

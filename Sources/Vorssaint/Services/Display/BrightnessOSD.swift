@@ -4,8 +4,9 @@
 import AppKit
 import SwiftUI
 
-/// A brief percentage overlay for brightness and monitor speaker presses. The disabled
-/// feature owns no window, observer or timer.
+/// A brief overlay for brightness and monitor speaker presses, on the displays
+/// the system shows nothing on. The disabled feature owns no window, observer
+/// or timer.
 enum BrightnessOSD {
     private static var panel: NSPanel?
     private static var host: NSHostingController<BrightnessOSDView>?
@@ -24,6 +25,9 @@ enum BrightnessOSD {
         if kind == .brightness, NotchSupport.routes(.brightness), NotchService.shared.showBrightness(level) {
             return
         }
+        // The built-in panel keeps the system's own indicator; the overlay
+        // is for the displays the system shows nothing on.
+        guard CGDisplayIsBuiltin(displayID) == 0 else { return }
         // A display mirroring another has no screen of its own; the overlay
         // goes on the screen the mirror set shares, in hardware or software.
         let sharedScreenID = CGDisplayPrimaryDisplay(displayID)
@@ -37,19 +41,23 @@ enum BrightnessOSD {
         // shows dozens of updates a second, and rebuilding the SwiftUI host
         // for each would burn CPU for no visual difference.
         let panel = ensurePanel()
+        let view = BrightnessOSDView(level: level, displayName: screen.localizedName, kind: kind)
         let host: NSHostingController<BrightnessOSDView>
         if let existing = Self.host {
-            existing.rootView = BrightnessOSDView(level: level, kind: kind)
+            existing.rootView = view
             host = existing
         } else {
-            host = NSHostingController(rootView: BrightnessOSDView(level: level, kind: kind))
+            host = NSHostingController(rootView: view)
             Self.host = host
             panel.contentViewController = host
         }
         host.view.layoutSubtreeIfNeeded()
         let size = host.view.fittingSize
-        panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2,
-                              y: screen.frame.midY - size.height / 2,
+        // Under the menu bar, centred, as the system places its own
+        // indicator over a full-screen app.
+        let visible = screen.visibleFrame
+        panel.setFrame(NSRect(x: visible.midX - size.width / 2,
+                              y: visible.maxY - size.height - BrightnessOSDView.menuBarGap,
                               width: size.width, height: size.height),
                        display: true)
 
@@ -133,7 +141,9 @@ enum BrightnessOSD {
 }
 
 /// Kept separate from the transient panel so the mandatory UI preview can
-/// host and inspect the exact shipped surface.
+/// host and inspect the exact shipped surface. Drawn after the macOS 26
+/// indicator: the display's name over a level bar between two suns,
+/// or two speakers for a monitor's volume.
 struct BrightnessOSDView: View {
     enum Kind: Equatable {
         case brightness
@@ -142,68 +152,113 @@ struct BrightnessOSDView: View {
     }
 
     let level: Double
+    let displayName: String
     var kind: Kind = .brightness
+
+    static let menuBarGap: CGFloat = 12
 
     private var percentage: Int {
         BrightnessSupport.wholePercent(level)
     }
 
-    private var filledSegments: Int {
-        BrightnessSupport.filledBrightnessSegments(level)
-    }
-
-    private var symbol: String {
+    private var lowSymbol: String {
         switch kind {
-        case .brightness: "sun.max.fill"
-        case .volume: "speaker.wave.2.fill"
+        case .brightness: "sun.min.fill"
+        case .volume: "speaker.fill"
         case .mutedVolume: "speaker.slash.fill"
         }
     }
 
+    private var highSymbol: String {
+        kind == .brightness ? "sun.max.fill" : "speaker.wave.3.fill"
+    }
     var body: some View {
-        let language = L10n.shared.language
-        let labels = FeatureStrings.notch(language)
-        VStack(spacing: 11) {
-            Image(systemName: symbol)
-                .font(.system(size: 39, weight: .regular))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(.white.opacity(0.82))
-                .frame(height: 44)
+        VStack(spacing: 0) {
+            Text(displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 16)
 
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text("\(percentage)")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-                Text("%")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.52))
+            HStack(spacing: 9) {
+                Image(systemName: lowSymbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 14)
+                BrightnessOSDTrack(brightness: level)
+                Image(systemName: highSymbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 18)
             }
-            .frame(height: 36)
+            .frame(height: 18)
+            .padding(.top, 8)
 
-            HStack(spacing: 2) {
-                ForEach(0..<16, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(index < filledSegments
-                              ? Color.white.opacity(0.70)
-                              : Color.white.opacity(0.12))
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 13)
+        .padding(.horizontal, 20)
+        .frame(width: 332, height: 70)
+        .modifier(BrightnessOSDBackground(cornerRadius: 22))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(displayName)
+        .accessibilityValue(kind == .mutedVolume
+            ? FeatureStrings.brightness(L10n.shared.language).mutedVolumeDescription(percent: percentage)
+            : "\(percentage)%")
+    }
+}
+
+/// The level bar with the system's seventeen step dots under it.
+private struct BrightnessOSDTrack: View {
+    let brightness: Double
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let height: CGFloat = 4.5
+    private static let dots = 17
+    private static let dotInset: CGFloat = 5
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let midY = proxy.size.height / 2
+            ZStack(alignment: .topLeading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.16))
+                    .frame(width: width, height: Self.height)
+                    .offset(y: midY - Self.height / 2)
+                // Glass dims the adaptive primary color; the system's fill
+                // stays solid.
+                Capsule()
+                    .fill(colorScheme == .dark ? Color.white : Color.black)
+                    .frame(width: BrightnessSupport.brightnessFillWidth(brightness, trackWidth: width,
+                                                                        minimum: Self.height),
+                           height: Self.height)
+                    .offset(y: midY - Self.height / 2)
+                ForEach(0..<Self.dots, id: \.self) { index in
+                    let span = width - Self.dotInset * 2
+                    Circle()
+                        .fill(Color.primary.opacity(0.22))
+                        .frame(width: 2, height: 2)
+                        .offset(x: Self.dotInset + span * CGFloat(index) / CGFloat(Self.dots - 1) - 1,
+                                y: midY + 5.5)
                 }
             }
-            .frame(width: 152, height: 7)
         }
-        .frame(width: 196, height: 154)
-        .background(.regularMaterial,
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        )
-        .environment(\.colorScheme, .dark)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(kind == .brightness ? labels.brightness : labels.volume)
-        .accessibilityValue(kind == .mutedVolume
-            ? FeatureStrings.brightness(language).mutedVolumeDescription(percent: percentage) : "\(percentage)%")
+    }
+}
+
+/// Liquid Glass where the system draws its own indicator in glass, the
+/// regular material before macOS 26. Both follow the system appearance.
+private struct BrightnessOSDBackground: ViewModifier {
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        }
     }
 }

@@ -1,0 +1,737 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import AppKit
+import CoreAudio
+import CoreGraphics
+import Foundation
+
+/// The pure half of Explain recording: which frames to keep, how speech is
+/// cut into sentences, and the Markdown that gets pasted. Kept apart from the
+/// capture code so the tests can call it directly.
+enum ExplainSupport {
+
+    /// Where the recording bar goes on another screen: the same share of the
+    /// way across, the same distance from the bottom, always whole on screen.
+    static func barOrigin(bar: CGRect, from: CGRect, to: CGRect) -> CGPoint {
+        let share = from.width > 0 ? (bar.midX - from.minX) / from.width : 0.5
+        let x = to.minX + share * to.width - bar.width / 2
+        let y = to.minY + (bar.minY - from.minY)
+        return CGPoint(x: min(max(x, to.minX), max(to.minX, to.maxX - bar.width)).rounded(),
+                       y: min(max(y, to.minY), max(to.minY, to.maxY - bar.height)).rounded())
+    }
+
+    /// A picture taken while recording, before it is chosen or marked.
+    struct Frame: Equatable {
+        /// Seconds since the recording started.
+        var time: Double
+        /// Where the pointer was, in the picture's own pixels (top-left
+        /// origin). Nil when it sat on another display.
+        var pointer: CGPoint?
+        var isClick: Bool
+        /// A tiny greyscale thumbnail (`signatureSize`), to tell whether the
+        /// screen changed between two frames without decoding either.
+        var signature: [UInt8]
+        /// Taken just after a pen stroke, so the drawing is in it.
+        var isDrawing = false
+
+        /// Clicks and drawings are always kept.
+        var isMarked: Bool { isClick || isDrawing }
+    }
+
+    /// One spoken sentence.
+    struct Segment: Equatable {
+        var start: Double
+        var end: Double
+        var text: String
+    }
+
+    /// A word with its place in the audio, as the transcriber gives it.
+    struct Word: Equatable {
+        var start: Double
+        var end: Double
+        var text: String
+    }
+
+    /// Which app, window and web page were in front.
+    struct Place: Equatable {
+        var app: String
+        var window: String?
+        /// Only for browsers.
+        var url: String?
+    }
+
+    /// The front app, window or page changed to `place` at `time`.
+    struct PlaceChange: Equatable {
+        var time: Double
+        var place: Place
+    }
+
+    /// What a click landed on, as the app describes it through Accessibility.
+    struct ClickTarget: Equatable {
+        var time: Double
+        /// "button “Send”", "link “Pricing” (https://…)".
+        var description: String
+        /// The app that owns what was clicked.
+        var app: String?
+    }
+
+    /// A color picked with Vorssaint's color picker while recording.
+    struct ColorPick: Equatable {
+        var time: Double
+        /// "#E4FF8B".
+        var hex: String
+        /// What the picker copied, when its format isn't plain hex ("rgb(…)").
+        var copied: String?
+        /// The app whose window was under the pointer.
+        var app: String?
+    }
+
+    /// A line another app added at this moment (Timeline: which video and
+    /// playhead time was on screen), sent over `ExplainBridge`.
+    struct AppNote: Equatable {
+        var time: Double
+        /// "Timeline".
+        var app: String
+        var text: String
+    }
+
+    /// What the Markdown is made of, in order.
+    enum Entry: Equatable {
+        case speech(Segment)
+        case frame(index: Int)
+        case place(PlaceChange)
+        case color(ColorPick)
+        case note(AppNote)
+    }
+
+    /// The loupe of the system color picker, as a click names it.
+    static let colorSamplerApp = "ColorSampler"
+
+    static let signatureSize = (width: 16, height: 9)
+    /// Mean difference (0–255) above which two frames show different screens.
+    static let changeThreshold = 6.0
+    /// A pointer that moved less than this (pixels) still points at the same thing.
+    static let samePointerDistance: CGFloat = 60
+    static let maximumFrames = 80
+    /// A pointer that only moved (same screen) earns a new frame this long after the last one.
+    static let pointerFrameSpacing = 0.5
+    /// A sentence longer than this gets a frame per stretch of this length.
+    static let longSegment = 8.0
+
+    // MARK: - Speech
+
+    /// Words joined into sentences, each with the time its first word starts
+    /// and its last word ends. A sentence also ends at a pause of over a
+    /// second and a half, since dictation drops full stops.
+    static func sentences(from words: [Word]) -> [Segment] {
+        var segments: [Segment] = []
+        var current: [Word] = []
+
+        func flush() {
+            guard let first = current.first, let last = current.last else { return }
+            let text = current.map(\.text).joined()
+                .replacingOccurrences(of: "  ", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                segments.append(Segment(start: first.start, end: last.end, text: text))
+            }
+            current.removeAll()
+        }
+
+        for word in words {
+            if let last = current.last, word.start - last.end > 1.5 { flush() }
+            current.append(word)
+            let trimmed = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let end = trimmed.last, ".?!".contains(end) { flush() }
+        }
+        flush()
+        return segments
+    }
+
+    // MARK: - Frames
+
+    static func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return .infinity }
+        var total = 0
+        for index in a.indices { total += abs(Int(a[index]) - Int(b[index])) }
+        return Double(total) / Double(a.count)
+    }
+
+    /// True when `frame` adds nothing to `kept`: the same screen with the
+    /// pointer in about the same place, and not a click.
+    static func repeats(_ frame: Frame, of kept: Frame) -> Bool {
+        guard !frame.isMarked else { return false }
+        guard difference(frame.signature, kept.signature) <= changeThreshold else { return false }
+        switch (frame.pointer, kept.pointer) {
+        case let (a?, b?): return hypot(a.x - b.x, a.y - b.y) < samePointerDistance
+        case (nil, nil): return true
+        default: return false
+        }
+    }
+
+    /// True when `frame` shows something `last` doesn't: a click, a new
+    /// screen, or the pointer somewhere else a moment later.
+    static func adds(_ frame: Frame, after last: Frame) -> Bool {
+        guard !repeats(frame, of: last) else { return false }
+        if frame.isMarked || difference(frame.signature, last.signature) > changeThreshold { return true }
+        return frame.time - last.time >= pointerFrameSpacing
+    }
+
+    /// The frame taken closest to `time` among `candidates` (indices into `frames`).
+    private static func nearest(to time: Double, in candidates: [Int], frames: [Frame]) -> Int? {
+        candidates.min { abs(frames[$0].time - time) < abs(frames[$1].time - time) }
+    }
+
+    /// Which frames go with which sentence. Each sentence gets the frame from
+    /// its middle (long ones one per stretch), every click made while it was
+    /// said, and every new screen or pointer move while it was said.
+    /// Clicks, screen changes and pointer moves between sentences get their own entries.
+    /// Frames that repeat the one before are dropped.
+    static func entries(frames: [Frame], segments: [Segment]) -> [Entry] {
+        guard !frames.isEmpty else { return segments.map { .speech($0) } }
+        guard !segments.isEmpty else { return silentEntries(frames: frames) }
+
+        // Each frame belongs to the sentence being said, else to the gap
+        // before the next one.
+        var picked: [(order: Double, entry: Entry)] = []
+        var claimed = Set<Int>()
+
+        for (segmentIndex, segment) in segments.enumerated() {
+            picked.append((segment.start, .speech(segment)))
+            let windowStart = segment.start - 0.3
+            let windowEnd = segmentIndex + 1 < segments.count
+                ? min(segment.end + 0.6, segments[segmentIndex + 1].start)
+                : segment.end + 1.5
+            let inside = frames.indices.filter {
+                frames[$0].time >= windowStart && frames[$0].time < windowEnd
+            }
+            var chosen = Set<Int>()
+            let duration = max(segment.end - segment.start, 0.1)
+            let stretches = max(1, Int((duration / longSegment).rounded(.up)))
+            for stretch in 0..<stretches {
+                let time = segment.start + duration * (Double(stretch) + 0.5) / Double(stretches)
+                if let index = nearest(to: time, in: inside, frames: frames)
+                    ?? nearest(to: time, in: Array(frames.indices), frames: frames) {
+                    chosen.insert(index)
+                }
+            }
+            inside.filter { frames[$0].isMarked }.forEach { chosen.insert($0) }
+            var shown: Frame?
+            for index in inside where shown.map({ adds(frames[index], after: $0) }) ?? true {
+                chosen.insert(index)
+                shown = frames[index]
+            }
+            for index in chosen.sorted() where !claimed.contains(index) {
+                claimed.insert(index)
+                // Frames sit after the sentence's text, in time order.
+                picked.append((segment.start + 0.0001 + frames[index].time / 100_000, .frame(index: index)))
+            }
+        }
+
+        // Clicks, new screens and pointer moves outside every sentence.
+        var lastKept: Frame?
+        for index in frames.indices where !claimed.contains(index) {
+            let frame = frames[index]
+            let inSentence = segments.contains { frame.time >= $0.start - 0.3 && frame.time < $0.end + 0.6 }
+            guard !inSentence else { continue }
+            if frame.isMarked || lastKept.map({ adds(frame, after: $0) }) == true {
+                claimed.insert(index)
+                picked.append((frame.time, .frame(index: index)))
+                lastKept = frame
+            } else if lastKept == nil {
+                lastKept = frame
+            }
+        }
+
+        let ordered = picked.sorted { $0.order < $1.order }.map(\.entry)
+        return capped(dedupe(ordered, frames: frames), frames: frames)
+    }
+
+    /// No speech: the first frame, every click, every new screen and every pointer move.
+    static func silentEntries(frames: [Frame]) -> [Entry] {
+        var entries: [Entry] = []
+        var lastKept: Frame?
+        for (index, frame) in frames.enumerated() {
+            if let lastKept, !adds(frame, after: lastKept) { continue }
+            entries.append(.frame(index: index))
+            lastKept = frame
+        }
+        return capped(entries, frames: frames)
+    }
+
+    private static func dedupe(_ entries: [Entry], frames: [Frame]) -> [Entry] {
+        var result: [Entry] = []
+        var lastFrame: Frame?
+        for entry in entries {
+            if case .frame(let index) = entry {
+                if let lastFrame, repeats(frames[index], of: lastFrame) { continue }
+                lastFrame = frames[index]
+            }
+            result.append(entry)
+        }
+        return result
+    }
+
+    /// Thins frames evenly past `maximumFrames`, never dropping a click or drawing.
+    private static func capped(_ entries: [Entry], frames: [Frame]) -> [Entry] {
+        let frameIndices = entries.compactMap { entry -> Int? in
+            if case .frame(let index) = entry { return index }
+            return nil
+        }
+        guard frameIndices.count > maximumFrames else { return entries }
+        let clicks = frameIndices.filter { frames[$0].isMarked }
+        let others = frameIndices.filter { !frames[$0].isMarked }
+        let room = max(0, maximumFrames - clicks.count)
+        var keep = Set(clicks)
+        if room > 0, !others.isEmpty {
+            let step = Double(others.count) / Double(room)
+            for slot in 0..<min(room, others.count) {
+                keep.insert(others[Int(Double(slot) * step)])
+            }
+        }
+        return entries.filter { entry in
+            if case .frame(let index) = entry { return keep.contains(index) }
+            return true
+        }
+    }
+
+    // MARK: - Context
+
+    /// Puts each change of app, window or page just before the first frame
+    /// taken at or after it, so the line reads as a heading for what
+    /// follows. The place at the start goes first. Changes with no frame
+    /// between them collapse into the latest; the rest go at the end.
+    static func withPlaces(_ entries: [Entry], frames: [Frame], places: [PlaceChange]) -> [Entry] {
+        guard !places.isEmpty else { return entries }
+        var pending = places.sorted { $0.time < $1.time }
+        var result: [Entry] = []
+        var lastPlace: Place?
+
+        func emit(upTo time: Double) {
+            var latest: PlaceChange?
+            while let next = pending.first, next.time <= time + 0.1 {
+                latest = next
+                pending.removeFirst()
+            }
+            if let latest, latest.place != lastPlace {
+                // A sentence said just before the change stays above it only
+                // when it started before; otherwise the heading goes over it.
+                var insertAt = result.endIndex
+                while insertAt > result.startIndex, case .speech(let segment) = result[insertAt - 1],
+                      segment.start >= latest.time {
+                    insertAt -= 1
+                }
+                result.insert(.place(latest), at: insertAt)
+                lastPlace = latest.place
+            }
+        }
+
+        if let first = pending.first {
+            result.append(.place(first))
+            lastPlace = first.place
+            pending.removeFirst()
+        }
+        for entry in entries {
+            if case .frame(let index) = entry { emit(upTo: frames[index].time) }
+            result.append(entry)
+        }
+        emit(upTo: .infinity)
+        return result
+    }
+
+    /// The click a frame shows, if one was read near that moment.
+    static func clickTarget(for frame: Frame, in targets: [ClickTarget]) -> ClickTarget? {
+        guard frame.isClick else { return nil }
+        return targets
+            .filter { abs($0.time - frame.time) <= 0.35 }
+            .min { abs($0.time - frame.time) < abs($1.time - frame.time) }
+    }
+
+    static func placeLine(_ place: Place) -> String {
+        var line = "In: \(place.app)"
+        if let window = place.window, !window.isEmpty, window != place.app { line += " — “\(window)”" }
+        if let url = place.url, !url.isEmpty { line += " — \(url)" }
+        return line
+    }
+
+    /// Every web page that was in front, in the order first seen.
+    static func visitedPages(_ places: [PlaceChange]) -> [String] {
+        var seen = Set<String>()
+        var pages: [String] = []
+        for change in places.sorted(by: { $0.time < $1.time }) {
+            guard let url = change.place.url, !url.isEmpty, seen.insert(url).inserted else { continue }
+            pages.append(url)
+        }
+        return pages
+    }
+
+    // MARK: - Colors
+
+    /// "#E4FF8B" from sRGB components (0–1).
+    static func hex(red: Double, green: Double, blue: Double) -> String {
+        func byte(_ value: Double) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
+    }
+
+    /// Puts each picked color right after the last thing that came before
+    /// it (usually the frame of the click that picked it), so it reads next
+    /// to what was being said.
+    static func withColors(_ entries: [Entry], frames: [Frame], picks: [ColorPick]) -> [Entry] {
+        var result = entries
+        for pick in picks.sorted(by: { $0.time < $1.time }) {
+            let before = result.lastIndex { (time(of: $0, frames: frames) ?? .infinity) <= pick.time + 0.05 }
+            result.insert(.color(pick), at: before.map { $0 + 1 } ?? 0)
+        }
+        return result
+    }
+
+    /// Puts each app's note right after the last thing that came before it,
+    /// like a picked color.
+    static func withNotes(_ entries: [Entry], frames: [Frame], notes: [AppNote]) -> [Entry] {
+        var result = entries
+        for note in notes.sorted(by: { $0.time < $1.time }) {
+            let before = result.lastIndex { (time(of: $0, frames: frames) ?? .infinity) <= note.time + 0.05 }
+            result.insert(.note(note), at: before.map { $0 + 1 } ?? 0)
+        }
+        return result
+    }
+
+    private static func time(of entry: Entry, frames: [Frame]) -> Double? {
+        switch entry {
+        case .speech(let segment): return segment.start
+        case .frame(let index): return frames[index].time
+        case .place(let change): return change.time
+        case .color(let pick): return pick.time
+        case .note(let note): return note.time
+        }
+    }
+
+    static func colorLine(_ pick: ColorPick, currentApp: String?) -> String {
+        var line = "Picked color: \(pick.hex)"
+        if let copied = pick.copied, copied.caseInsensitiveCompare(pick.hex) != .orderedSame,
+           copied.caseInsensitiveCompare(String(pick.hex.dropFirst())) != .orderedSame {
+            line += " (copied as \(copied))"
+        }
+        if let app = pick.app, app != currentApp { line += " — in \(app)" }
+        return line
+    }
+
+    // MARK: - Output
+
+    // MARK: - Silent mic
+
+    /// The bar warns once the mic has sent only silence for this long.
+    static let silentMicWarningDelay: TimeInterval = 3
+
+    /// AVAudioRecorder's peak meter: digital silence reads -120 dB or lower
+    /// (-160 at worst); any real mic, even in a quiet room, sits far above.
+    static func isAboveSilence(peakDecibels: Float) -> Bool { peakDecibels > -100 }
+
+    static func silentMicWarning(_ mic: String?) -> String {
+        "No sound is coming from \(mic.map { "“\($0)”" } ?? "the microphone")."
+    }
+
+    /// In the text when the mic sent only silence the whole take.
+    static func silentMicNote(_ mic: String?) -> String {
+        "(No sound came from the microphone\(mic.map { " (“\($0)”)" } ?? ""): the voice track is silent, "
+            + "so nothing I said was recorded.)"
+    }
+
+    static func timestamp(_ seconds: Double) -> String {
+        let whole = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d", whole / 60, whole % 60)
+    }
+
+    /// `~/Pictures/Explain/2026-11-27_14.32.05`. No spaces, so the paths
+    /// stay plain in Markdown and in a chat.
+    static func folderName(for date: Date) -> String {
+        folderFormatter.string(from: date)
+    }
+
+    /// `recording-2026-11-27_14.32.05.md`: the take's date and time, so the
+    /// file says which recording it is once pasted or attached on its own.
+    static func recordingFileName(folder: String) -> String {
+        "recording-\(folder).md"
+    }
+
+    static func frameFileName(index: Int, time: Double) -> String {
+        let whole = max(0, Int(time.rounded(.down)))
+        return String(format: "%02d-%d.%02d.jpg", index, whole / 60, whole % 60)
+    }
+
+    static let header = "Screen recording with my voice, %@ long. In each frame a red ring marks where my pointer is; a filled ring means I clicked there."
+    static let drawingHeader = " Red lines are marks I drew on the screen to point at something."
+    static let contextHeader = " “In:” lines say which app, window and web page were in front from then on; “Clicked:” lines name what I clicked, as the app reports it."
+    static let colorHeader = " “Picked color:” lines are colors I picked off the screen with a color picker at that moment."
+
+    /// " “Timeline:” lines are what Timeline noted at that moment." for the apps that added notes.
+    static func notesHeader(apps: [String]) -> String {
+        guard !apps.isEmpty else { return "" }
+        let labels = apps.map { "“\($0):”" }
+        let names = apps.count == 1 ? apps[0] : "those apps"
+        return " \(labels.joined(separator: " and ")) lines are what \(names) noted at that moment."
+    }
+
+    /// The text that is pasted: what was said, with the frames in between as
+    /// Markdown pictures pointing at their files.
+    static func markdown(entries: [Entry], frames: [Frame], duration: Double,
+                         framePath: (Int) -> String, noSpeechNote: String?,
+                         clicks: [ClickTarget] = [], places: [PlaceChange] = []) -> String {
+        let hasContext = !clicks.isEmpty || !places.isEmpty
+        let hasColors = entries.contains { if case .color = $0 { return true }; return false }
+        let hasDrawing = entries.contains { entry in
+            if case .frame(let index) = entry { return frames[index].isDrawing }
+            return false
+        }
+        var noteApps: [String] = []
+        for entry in entries {
+            if case .note(let note) = entry, !noteApps.contains(note.app) { noteApps.append(note.app) }
+        }
+        var lines = [String(format: header, timestamp(duration)) + (hasDrawing ? drawingHeader : "")
+            + (hasContext ? contextHeader : "") + (hasColors ? colorHeader : "") + notesHeader(apps: noteApps)]
+        if let noSpeechNote { lines.append(noSpeechNote) }
+        lines.append("")
+        var lastWasSpeech = false
+        var currentApp: String?
+        for entry in entries {
+            switch entry {
+            case .speech(let segment):
+                if !lastWasSpeech, lines.last != "" { lines.append("") }
+                lines.append("[\(timestamp(segment.start))] \(segment.text)")
+                lastWasSpeech = true
+            case .frame(let index):
+                let frame = frames[index]
+                let label = timestamp(frame.time) + (frame.isClick ? " click" : frame.isDrawing ? " drawing" : "")
+                lines.append("![\(label)](\(framePath(index)))")
+                // The picker's loupe says nothing; its "Picked color:" line does.
+                if let target = clickTarget(for: frame, in: clicks), target.app != colorSamplerApp {
+                    var line = "Clicked: \(target.description)"
+                    if let app = target.app, app != currentApp { line += " — in \(app)" }
+                    lines.append(line)
+                }
+                lines.append("")
+                lastWasSpeech = false
+            case .color(let pick):
+                if lastWasSpeech { lines.append("") }
+                if lines.last == "" , let previous = lines.dropLast().last, previous.hasPrefix("![") || previous.hasPrefix("Clicked:") {
+                    lines.removeLast()
+                }
+                lines.append(colorLine(pick, currentApp: currentApp))
+                lines.append("")
+                lastWasSpeech = false
+            case .note(let note):
+                if lines.last != "" { lines.append("") }
+                lines.append("\(note.app): \(note.text)")
+                lines.append("")
+                lastWasSpeech = false
+            case .place(let change):
+                if lines.last != "" { lines.append("") }
+                lines.append(placeLine(change.place))
+                lines.append("")
+                currentApp = change.place.app
+                lastWasSpeech = false
+            }
+        }
+        let pages = visitedPages(places)
+        if !pages.isEmpty {
+            while lines.last == "" { lines.removeLast() }
+            lines.append("")
+            lines.append("Pages I had open:")
+            lines.append(contentsOf: pages.map { "- \($0)" })
+        }
+        while lines.last == "" { lines.removeLast() }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static let folderFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
+        return formatter
+    }()
+}
+
+/// The key held to draw on the screen while Explain records, or none.
+enum ExplainPenKey: String, CaseIterable, Identifiable {
+    case option
+    case control
+    case command
+    case off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .option: return "⌥ Option"
+        case .control: return "⌃ Control"
+        case .command: return "⌘ Command"
+        case .off: return "Off"
+        }
+    }
+
+    /// The modifier that must be held alone; nil when the pen is off.
+    var flags: NSEvent.ModifierFlags? {
+        switch self {
+        case .option: return .option
+        case .control: return .control
+        case .command: return .command
+        case .off: return nil
+        }
+    }
+
+    static func saved(_ value: String?) -> ExplainPenKey {
+        value.flatMap(ExplainPenKey.init(rawValue:)) ?? .option
+    }
+
+    /// `⇧D` turns the pen on and off while recording.
+    static let toggleKeyCode: Int64 = 2 // kVK_ANSI_D
+    /// How the toggle is shown in the recording bar and Settings.
+    static let toggleShortcut = "⇧D"
+
+    enum KeyAction: Equatable {
+        /// Not the pen's key: let it through.
+        case pass
+        /// Turn the pen on or off (and take the key, if that worked).
+        case toggle
+        /// A held ⇧D's repeat: take it again only if the press was taken.
+        case repeatLast
+    }
+
+    /// ⇧D (Shift and nothing else) toggles; plain D, D with ⌘ ⌃ or ⌥, or ⇧D
+    /// while typing in a text box is an ordinary key. Caps Lock doesn't matter.
+    static func action(code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) -> KeyAction {
+        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+        guard code == toggleKeyCode, flags.intersection(modifiers) == .maskShift, !typing else { return .pass }
+        return isRepeat ? .repeatLast : .toggle
+    }
+
+    /// How recently a key must have been typed for ⇧D to type too.
+    static let typingWindow: TimeInterval = 1.5
+
+    /// ⇧D types only while he is typing in a text box: the caret is in one
+    /// and a key went into it in the last 1.5 s. Chat apps and browsers keep
+    /// a composer focused all the time, so the caret alone isn't enough.
+    static func isTyping(textBoxFocused: Bool, sinceLastKey: TimeInterval) -> Bool {
+        textBoxFocused && sinceLastKey >= 0 && sinceLastKey < typingWindow
+    }
+
+    /// Whether a key that went through counts as typing (⌘ and ⌃ shortcuts don't).
+    static func countsAsTyping(flags: CGEventFlags) -> Bool {
+        flags.intersection([.maskCommand, .maskControl]).isEmpty
+    }
+}
+
+/// Speech languages offered for Explain recording. English uses Apple's
+/// on-device speech model; languages it lacks (Danish) use the dictation model.
+enum ExplainLanguage: String, CaseIterable, Identifiable {
+    case english = "en-US"
+    case danish = "da-DK"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .english: return "English"
+        case .danish: return "Danish"
+        }
+    }
+
+    static func saved(_ value: String?) -> ExplainLanguage {
+        value.flatMap(ExplainLanguage.init(rawValue:)) ?? .english
+    }
+}
+
+/// What Explain changed on a sound output to mute it while recording, so it
+/// can be put back after the take, on quit, or at the next launch after a
+/// crash. Only what Explain changed is undone: an output that was muted
+/// already stays muted, and a level he moved during the take is left alone.
+struct ExplainMutedOutput: Codable, Equatable {
+    /// The output device's Core Audio UID (stable across launches).
+    var uid: String
+    /// The device's mute switch before the take; nil when it has none.
+    var wasMuted: Bool?
+    /// Levels turned to 0 instead, for outputs without a mute switch:
+    /// Core Audio element (0 = main, 1, 2 = channels) and its level before.
+    var levels: [Level] = []
+
+    struct Level: Codable, Equatable {
+        var element: UInt32
+        var volume: Float
+    }
+
+    /// Whether ending the take turns the mute switch back off.
+    var unmutesSwitch: Bool { wasMuted == false }
+
+    /// The level to put back on `element`, given what it is now: only while
+    /// it is still at Explain's 0.
+    func restoredVolume(element: UInt32, current: Float) -> Float? {
+        guard current <= 0.0001, let level = levels.first(where: { $0.element == element }) else { return nil }
+        return level.volume
+    }
+
+    static func encode(_ outputs: [ExplainMutedOutput]) -> Data? {
+        outputs.isEmpty ? nil : try? JSONEncoder().encode(outputs)
+    }
+
+    static func decode(_ data: Data?) -> [ExplainMutedOutput] {
+        data.flatMap { try? JSONDecoder().decode([ExplainMutedOutput].self, from: $0) } ?? []
+    }
+}
+
+/// A connected microphone, as far as choosing one for Explain goes.
+struct ExplainMic: Equatable {
+    enum Kind: Equatable {
+        case builtIn, wired, bluetooth
+        /// Virtual and combined devices, and the iPhone: only used when
+        /// they are the default input themselves.
+        case other
+
+        init(transportType: UInt32) {
+            switch transportType {
+            case kAudioDeviceTransportTypeBuiltIn: self = .builtIn
+            case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: self = .bluetooth
+            case kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeThunderbolt,
+                 kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypePCI,
+                 kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI: self = .wired
+            default: self = .other
+            }
+        }
+    }
+
+    var uid: String
+    var name: String
+    var kind: Kind
+
+    /// The mic to record from when the default input is a Bluetooth one: the
+    /// first built-in or wired mic in the Audio priority list, else the
+    /// built-in one. Nil keeps the default input. The built-in mic hears
+    /// nothing with the lid closed.
+    static func pinned(insteadOf current: ExplainMic?, connected: [ExplainMic],
+                       priority: [String], lidClosed: Bool) -> ExplainMic? {
+        guard current?.kind == .bluetooth else { return nil }
+        let usable = connected.filter { $0.kind == .wired || ($0.kind == .builtIn && !lidClosed) }
+        for uid in priority {
+            if let mic = usable.first(where: { $0.uid == uid }) { return mic }
+        }
+        return usable.first { $0.kind == .builtIn }
+    }
+}
+
+/// When a Bluetooth output is back in full quality after its mic was used.
+/// macOS keeps AirPods in call mode (24 kHz) for about three seconds after
+/// the mic closes; sound put back before that comes back sounding bad.
+enum ExplainCallMode {
+    static let maximumRate = 24_000.0
+    /// Call mode lasts at least this long after Explain closes the mic itself.
+    static let minimumWait: TimeInterval = 3.2
+    /// Another app may keep the mic open: the sound comes back anyway.
+    static let maximumWait: TimeInterval = 7
+
+    static func isOver(elapsed: TimeInterval, sampleRate: Double?, usedMic: Bool) -> Bool {
+        if elapsed >= maximumWait { return true }
+        if usedMic, elapsed < minimumWait { return false }
+        guard let sampleRate else { return true }
+        return sampleRate > maximumRate
+    }
+}

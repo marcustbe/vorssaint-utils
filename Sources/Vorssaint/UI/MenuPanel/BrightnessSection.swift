@@ -12,6 +12,7 @@ struct BrightnessSection: View {
     @ObservedObject private var permissions = Permissions.shared
     @AppStorage(DefaultsKey.brightnessOSDEnabled) private var brightnessOSDEnabled = false
     @AppStorage(DefaultsKey.brightnessKeysEnabled) private var brightnessKeysEnabled = false
+    @AppStorage(DefaultsKey.brightnessKeysFollowFocus) private var brightnessKeysFollowFocus = false
     @State private var optionsExpanded = false
     var collapsible = true
 
@@ -35,11 +36,11 @@ struct BrightnessSection: View {
                         .foregroundStyle(.red)
                 }
                 if service.keyboardLightEnabled != nil {
-                    Divider()
+                    GlassDivider()
                     keyboardLightRow
                 }
                 if service.brightnessOSDSupported {
-                    Divider()
+                    GlassDivider()
                     Toggle(strings.osdToggle, isOn: $brightnessOSDEnabled)
                         .font(.system(size: 10.5, weight: .medium))
                         .toggleStyle(.switch)
@@ -51,10 +52,10 @@ struct BrightnessSection: View {
                         }
                 }
                 if AppFeature.extraBrightness.isAvailable {
-                    Divider()
+                    GlassDivider()
                     ExtraBrightnessPanelToggle()
                 }
-                Divider()
+                GlassDivider()
                 optionsDisclosure
             }
             .panelCard()
@@ -76,7 +77,7 @@ struct BrightnessSection: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
                         .rotationEffect(.degrees(optionsExpanded ? 90 : 0))
-                    Text(l10n.s.keepAwakeOptions)
+                    Text(l10n.s.panelAdvancedOptions)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
@@ -89,14 +90,29 @@ struct BrightnessSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(strings.keysToggle, isOn: $brightnessKeysEnabled)
                         .onChange(of: brightnessKeysEnabled) { _, isOn in
-                            if isOn { permissions.requestAccessibility() }
+                            if isOn {
+                                brightnessKeysFollowFocus = false
+                                permissions.requestAccessibility()
+                            }
                             service.syncWithPreferences()
                         }
                     Text(strings.keysCaption)
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if brightnessKeysEnabled, !permissions.accessibility {
+                    Toggle(strings.focusKeysToggle, isOn: $brightnessKeysFollowFocus)
+                        .onChange(of: brightnessKeysFollowFocus) { _, isOn in
+                            if isOn {
+                                brightnessKeysEnabled = false
+                                permissions.requestAccessibility()
+                            }
+                            service.syncWithPreferences()
+                        }
+                    Text(strings.focusKeysCaption)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if brightnessKeysEnabled || brightnessKeysFollowFocus, !permissions.accessibility {
                         Button {
                             permissions.openAccessibilitySettings()
                         } label: {

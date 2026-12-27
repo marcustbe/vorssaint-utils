@@ -270,16 +270,21 @@ enum LocalizationFeatureContractTests {
             // Shortcut recording: the waiting cap, the two hints under the row
             // and the honest message for a combination that never arrived (#308).
             let shortcutCaptureStrings = [strings.shortcutPressKeys, strings.shortcutEscapeHint,
-                                          strings.shortcutDeleteHint, strings.shortcutNotCaptured,
+                                          strings.shortcutDeleteHint, strings.shortcutEscapeDeleteHint,
+                                          strings.shortcutNotCaptured,
                                           strings.shortcutRecording, strings.shortcutInvalid]
             suite.expect(shortcutCaptureStrings.allSatisfy { !$0.isEmpty && !$0.contains("—") },
                    "\(prefix) shortcut recording strings are present without em dash")
             suite.expect(!ShortcutRecordingCaption.text(strings, canClear: false).isEmpty
                    && !ShortcutRecordingCaption.text(strings, canClear: false)
-                       .contains(strings.shortcutDeleteHint),
-                   "\(prefix) a field that cannot clear never promises that Delete clears")
+                       .contains(strings.shortcutEscapeDeleteHint)
+                   && ShortcutRecordingCaption.text(strings, canClear: false)
+                       .contains(strings.shortcutEscapeHint),
+                   "\(prefix) a field that cannot clear never promises that Esc or Delete clears")
             suite.expect(ShortcutRecordingCaption.text(strings, canClear: true)
-                       .contains(strings.shortcutDeleteHint),
+                       .contains(strings.shortcutEscapeDeleteHint)
+                   && !ShortcutRecordingCaption.text(strings, canClear: true)
+                       .contains(strings.shortcutEscapeHint),
                    "\(prefix) a field that can clear says so")
             suite.expect(strings.shortcutPressKeys.count <= 16,
                    "\(prefix) the waiting cap stays short enough for the field")
@@ -497,6 +502,10 @@ enum LocalizationFeatureContractTests {
             ("commandBarDefault", GlobalShortcut.commandBarDefault),
             ("finderRenameDefault", GlobalShortcut.finderRenameDefault),
             ("keepAwakeDefault", GlobalShortcut.keepAwakeDefault),
+            ("captureFullScreenDefault", GlobalShortcut.captureFullScreenDefault),
+            ("captureRegionDefault", GlobalShortcut.captureRegionDefault),
+            ("captureTextDefault", GlobalShortcut.captureTextDefault),
+            ("captureWindowDefault", GlobalShortcut.captureWindowDefault),
             ("micMuteDefault", GlobalShortcut.micMuteDefault),
             ("notchDefault", GlobalShortcut.notchDefault),
             ("pastePlainDefault", GlobalShortcut.pastePlainDefault),
@@ -504,12 +513,7 @@ enum LocalizationFeatureContractTests {
             ("quickLauncherDefault", GlobalShortcut.quickLauncherDefault),
             ("radialMenuDefault", GlobalShortcut.radialMenuDefault),
             ("scratchpadDefault", GlobalShortcut.scratchpadDefault),
-            ("screenOCRDefault", GlobalShortcut.screenOCRDefault),
             ("screenRecorderDefault", GlobalShortcut.screenRecorderDefault),
-            ("screenshotClipboardDefault", GlobalShortcut.screenshotClipboardDefault),
-            ("screenshotDefault", GlobalShortcut.screenshotDefault),
-            ("screenshotFullScreenDefault", GlobalShortcut.screenshotFullScreenDefault),
-            ("screenshotLastCaptureDefault", GlobalShortcut.screenshotLastCaptureDefault),
             ("shelfDefault", GlobalShortcut.shelfDefault),
             ("snippetLibraryDefault", GlobalShortcut.snippetLibraryDefault),
             ("soundOutputSwitcherDefault", GlobalShortcut.soundOutputSwitcherDefault),
@@ -534,7 +538,7 @@ enum LocalizationFeatureContractTests {
             ("windowLayoutTopLeftDefault", GlobalShortcut.windowLayoutTopLeftDefault),
             ("windowLayoutTopRightDefault", GlobalShortcut.windowLayoutTopRightDefault),
         ]
-        suite.expect(defaultShortcuts.count == 42, "every default shortcut is in the round trip")
+        suite.expect(defaultShortcuts.count == 41, "every default shortcut is in the round trip")
         var brokenShortcuts: [String] = []
         for (name, shortcut) in defaultShortcuts {
             guard let restored = GlobalShortcut(storageValue: shortcut.storageValue),

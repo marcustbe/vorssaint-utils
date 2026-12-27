@@ -226,16 +226,7 @@ final class WindowLayoutService: ObservableObject {
 
     func shortcutConflictTitle(_ shortcut: GlobalShortcut, excluding excluded: WindowLayoutAction?,
                                includingDirectional: Bool = true) -> String? {
-        guard AppFeature.windowLayout.isAvailable else { return nil }
-        let actionsEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.windowLayoutShortcutsEnabled)
-        let directional = includingDirectional
-            && UserDefaults.standard.bool(forKey: DefaultsKey.windowDirectionalEnabled)
-            ? UserDefaults.standard.string(forKey: DefaultsKey.windowDirectionalShortcut)
-                .flatMap(GlobalShortcut.init(storageValue:)) : nil
-        guard actionsEnabled || directional != nil else { return nil }
-        switch WindowLayoutShortcutConflict.find(shortcut, directional: directional,
-                                                 excluding: excluded,
-                                                 actionShortcut: { actionsEnabled ? $0.savedShortcut : nil }) {
+        switch shortcutOwner(shortcut, excluding: excluded, includingDirectional: includingDirectional) {
         case .directional:
             return WindowDirectionalStrings.localized(L10n.shared.language).title
         case .action(let action):
@@ -243,6 +234,21 @@ final class WindowLayoutService: ObservableObject {
         case nil:
             return nil
         }
+    }
+
+    /// Which window layout shortcut answers to a combination right now.
+    func shortcutOwner(_ shortcut: GlobalShortcut, excluding excluded: WindowLayoutAction?,
+                       includingDirectional: Bool = true) -> WindowLayoutShortcutConflict? {
+        guard AppFeature.windowLayout.isAvailable else { return nil }
+        let actionsEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.windowLayoutShortcutsEnabled)
+        let directional = includingDirectional
+            && UserDefaults.standard.bool(forKey: DefaultsKey.windowDirectionalEnabled)
+            ? UserDefaults.standard.string(forKey: DefaultsKey.windowDirectionalShortcut)
+                .flatMap(GlobalShortcut.init(storageValue:)) : nil
+        guard actionsEnabled || directional != nil else { return nil }
+        return WindowLayoutShortcutConflict.find(shortcut, directional: directional,
+                                                 excluding: excluded,
+                                                 actionShortcut: { actionsEnabled ? $0.savedShortcut : nil })
     }
 
     func directionalShortcutConflictTitle(_ shortcut: GlobalShortcut) -> String? {

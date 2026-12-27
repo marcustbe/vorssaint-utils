@@ -90,9 +90,41 @@ struct MenuPanelView: View {
     @State private var navigableContentHeight: CGFloat = 0
     @State private var metricContentHeight: CGFloat = 0
     @State private var updateBannerHeight: CGFloat = 0
-    @State private var selectedSection: PanelSectionID = PanelLayout.order.first ?? .keepAwake
-    @State private var selectedMetric: MetricDetailKind?
+    @State private var storedSection: PanelSectionID = PanelLayout.order.first ?? .keepAwake
+    @State private var storedMetric: MetricDetailKind?
+    /// The last focus request copied into the two above.
+    @State private var appliedFocus: MenuPanelFocusRequest?
     @FocusState private var focusedSection: PanelSectionID?
+
+    /// A request counts from the moment it is made. `onChange` stores it a pass
+    /// later, and drawing the stored page until then flashed the previous one.
+    private var pendingFocus: MenuPanelFocusTarget? {
+        guard let request = panelFocus.request, request != appliedFocus else { return nil }
+        if case .section(let section) = request.target, !isSectionVisible(section) { return nil }
+        return request.target
+    }
+
+    private var selectedSection: PanelSectionID {
+        get {
+            switch pendingFocus {
+            case .section(let section): return section
+            case .metric(let metric): return metric.panelSection
+            case .normal, nil: return storedSection
+            }
+        }
+        nonmutating set { storedSection = newValue }
+    }
+
+    private var selectedMetric: MetricDetailKind? {
+        get {
+            switch pendingFocus {
+            case .metric(let metric): return metric
+            case .normal, .section: return nil
+            case nil: return storedMetric
+            }
+        }
+        nonmutating set { storedMetric = newValue }
+    }
 
     /// Cap the panel to the usable screen height so it never overflows the menu
     /// bar; taller content scrolls inside. Measured against the display the
@@ -102,10 +134,18 @@ struct MenuPanelView: View {
     /// the popover beside the icon instead of under it. The cap leaves those
     /// 26 pt and 2 more.
     private var maxHeight: CGFloat {
+        max(360, (panelScreen?.visibleFrame.height ?? 760) - 28)
+    }
+
+    private var panelScreen: NSScreen? {
         let anchored = PanelInteractionState.shared.anchorScreen
             .flatMap { anchor in anchor.isStillAttached ? anchor : nil }
-        return max(360, ((anchored ?? NSScreen.withMenuBar)?.visibleFrame.height ?? 760) - 28)
+        return anchored ?? NSScreen.withMenuBar
     }
+
+    /// The popover measures its content before it has a window, where hairlines
+    /// come out at 1x and the page a few points too tall.
+    private var panelScale: CGFloat { panelScreen?.backingScaleFactor ?? 2 }
 
     var body: some View {
         Group {
@@ -165,6 +205,7 @@ struct MenuPanelView: View {
 
     private func applyFocus(_ request: MenuPanelFocusRequest?) {
         guard let request else { return }
+        appliedFocus = request
         switch request.target {
         case .normal:
             selectedMetric = nil
@@ -192,7 +233,7 @@ struct MenuPanelView: View {
             .frame(height: 38)
             OverlayScrollView(measuredHeight: $navigableContentHeight) {
                 Group {
-                    if let selectedMetric { MetricDetailView(kind: selectedMetric) }
+                    if let selectedMetric { MetricDetailView(kind: selectedMetric).id(selectedMetric) }
                     else { section(for: activeSection, collapsible: false) }
                 }
                 .frame(width: size.width)
@@ -212,18 +253,23 @@ struct MenuPanelView: View {
             header
             sectionNavigation
 
-            OverlayScrollView(measuredHeight: $navigableContentHeight) {
+            OverlayScrollView(measuredHeight: $navigableContentHeight, maxHeight: scrollHeightLimit) {
                 VStack(alignment: .leading, spacing: 12) {
                     section(for: activeSection, collapsible: false)
                 }
                 .frame(width: 308)
+                .keepingPanelPageHeight()
+                .environment(\.displayScale, panelScale)
             }
-            .frame(width: 308, height: navigableScrollHeight)
+            .frame(width: 308)
 
             footer
         }
         .padding(12)
-        .frame(width: 332, height: navigablePanelHeight)
+        // Sized by its content, so the gap under the footer equals the side
+        // padding. A fixed chrome allowance left ~20 pt of extra air there.
+        .frame(width: 332)
+        .pinnedToPanelTop()
         .panelGlassSurface()
     }
 
@@ -235,17 +281,21 @@ struct MenuPanelView: View {
 
             if let selectedMetric {
                 metricNavigationHeader(selectedMetric)
-                OverlayScrollView(measuredHeight: $metricContentHeight) {
+                OverlayScrollView(measuredHeight: $metricContentHeight, maxHeight: scrollHeightLimit) {
                     MetricDetailView(kind: selectedMetric)
+                        .id(selectedMetric)
                         .frame(width: 308)
+                        .keepingPanelPageHeight()
+                        .environment(\.displayScale, panelScale)
                 }
-                .frame(width: 308, height: metricScrollHeight)
+                .frame(width: 308)
             }
 
             footer
         }
         .padding(12)
-        .frame(width: 332, height: metricPanelHeight)
+        .frame(width: 332)
+        .pinnedToPanelTop()
         .panelGlassSurface()
     }
 
@@ -266,22 +316,8 @@ struct MenuPanelView: View {
         visibleSections.contains(selectedSection) ? selectedSection : (visibleSections.first ?? .keepAwake)
     }
 
-    private var navigableScrollHeight: CGFloat {
-        let measured = navigableContentHeight == 0 ? estimatedNavigableContentHeight : navigableContentHeight
-        return min(measured, max(80, maxHeight - navigableChromeHeight))
-    }
-
-    private var navigablePanelHeight: CGFloat {
-        min(maxHeight, max(220, navigableScrollHeight + navigableChromeHeight))
-    }
-
-    private var metricScrollHeight: CGFloat {
-        let measured = metricContentHeight == 0 ? estimatedMetricContentHeight : metricContentHeight
-        return min(measured, max(80, maxHeight - navigableChromeHeight))
-    }
-
-    private var metricPanelHeight: CGFloat {
-        min(maxHeight, max(220, metricScrollHeight + navigableChromeHeight))
+    private var scrollHeightLimit: CGFloat {
+        max(80, maxHeight - navigableChromeHeight)
     }
 
     private var navigableChromeHeight: CGFloat {
@@ -289,34 +325,6 @@ struct MenuPanelView: View {
             ? (max(updateBannerHeight, 48) + 12)
             : 0
         return 180 + bannerHeight
-    }
-
-    private var estimatedNavigableContentHeight: CGFloat {
-        switch activeSection {
-        case .keepAwake: return 250
-        case .brightness: return 140
-        case .mixer: return 250
-        case .system: return 460
-        case .network: return 190
-        case .disk: return 360
-        case .power: return 170
-        case .fanControl: return 220
-        case .utilities: return 500
-        case .controls: return 360
-        case .toggles: return 420
-        case .wallpaper: return 480
-        }
-    }
-
-    private var estimatedMetricContentHeight: CGFloat {
-        guard let selectedMetric else { return 320 }
-        switch selectedMetric {
-        case .cpu, .gpu, .memory: return 430
-        case .network: return 330
-        case .disk: return 360
-        case .battery, .power: return 360
-        case .fan, .connectedDevices: return 240
-        }
     }
 
     /// Renders the section for an id, honoring its "show in panel" toggle. Each
@@ -381,14 +389,13 @@ struct MenuPanelView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelHoverButtonStyle(cornerRadius: 8))
                 .focused($focusedSection, equals: id)
-                .foregroundStyle(isActive ? (notchSize != nil ? Color.white : Color.accentColor) : Color.secondary.opacity(0.86))
+                .foregroundStyle(isActive ? (notchSize != nil ? Color.white : PanelSurface.accentIcon(for: colorScheme)) : Color.secondary.opacity(0.86))
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isActive ? navigationActiveFill : Color.clear)
+                        .glassFill(isActive ? navigationActiveFill : .clear)
                 )
                 .help(id.title(l10n.s))
                 // Icon-only tabs: VoiceOver reads the section name, not the
@@ -398,19 +405,23 @@ struct MenuPanelView: View {
             }
         }
         .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(notchSize != nil ? .black : PanelSurface.cardFill(for: colorScheme))
-        )
+        // A soft tray without an outline; the island keeps its black one.
+        .background {
+            if notchSize != nil {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black)
+            } else {
+                PanelCardSurface(cornerRadius: 12)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                .glassBorder(notchSize != nil ? .line : .clear, lineWidth: 0.7)
         )
     }
 
-    private var navigationActiveFill: Color {
-        if notchSize != nil { return .black }
-        return colorScheme == .light ? Color.accentColor.opacity(0.13) : Color.accentColor.opacity(0.20)
+    private var navigationActiveFill: GlassFill {
+        if notchSize != nil { return .color(.black) }
+        return colorScheme == .light ? .accent(0.14) : GlassFill(light: 0, dark: 0.18)
     }
 
     private func metricNavigationHeader(_ kind: MetricDetailKind) -> some View {
@@ -423,17 +434,12 @@ struct MenuPanelView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: 24, height: 24)
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelHoverButtonStyle())
             .foregroundStyle(.secondary)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(PanelSurface.cardFill(for: colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                    .glassFill(.card)
             )
 
             Label(kind.title(l10n.s), systemImage: kind.symbolName)
@@ -489,18 +495,19 @@ struct MenuPanelView: View {
                 .minimumScaleFactor(0.78)
                 .labelStyle(.titleAndIcon)
                 .padding(.horizontal, horizontalPadding)
-                .frame(maxWidth: .infinity, minHeight: 28)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                // A soft fill without an outline; the island keeps its black
+                // buttons.
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(notchSize != nil ? .black : PanelSurface.cardFill(for: colorScheme))
+                    Capsule(style: .continuous)
+                        .glassFill(notchSize != nil ? .color(.black) : .card)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.8)
+                    Capsule(style: .continuous)
+                        .glassBorder(notchSize != nil ? .line : .clear, lineWidth: 0.8)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelHoverButtonStyle(cornerRadius: 15))
         .foregroundStyle(.secondary)
     }
 }
@@ -517,7 +524,7 @@ private struct MenuPanelHeader: View {
 
             if AppInfo.isBeta {
                 HStack {
-                    Text(l10n.s.betaBadgeLabel.uppercased())
+                    Text(l10n.s.betaBadgeLabel)
                         .font(.system(size: 9, weight: .bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -557,7 +564,7 @@ private enum UtilityPanelItem: String, PanelOrderItem, Identifiable {
     // are migrated once without disturbing the rest of the user's layout.
     case screenshot, quickLauncher, appUpdates, cleaner, homebrew, media, clipboard, windowLayout,
          uninstaller, cleanURL, cleaning, screenOCR, colorPicker, cameraPreview, scratchpad,
-         commandBar, screenRecorder, portManager
+         commandBar, screenRecorder, portManager, screenOff, audioDownload
 
     var id: String { rawValue }
 
@@ -575,14 +582,17 @@ private enum UtilityPanelItem: String, PanelOrderItem, Identifiable {
         case .uninstaller: return .uninstaller
         case .cleanURL: return .urlCleaner
         case .cleaning: return .cleaningMode
-        case .screenOCR: return .screenOCR
+        // Both raw values are kept for saved orders; they now run Capture.
+        case .screenOCR: return .capture
         case .colorPicker: return .colorPicker
-        case .screenshot: return .screenshot
+        case .screenshot: return .capture
         case .screenRecorder: return .screenRecorder
         case .cameraPreview: return .cameraPreview
         case .scratchpad: return .scratchpad
         case .commandBar: return .commandBar
         case .portManager: return .portManager
+        case .screenOff: return .screenOff
+        case .audioDownload: return .audioDownload
         }
     }
 }
@@ -620,6 +630,8 @@ struct UtilitiesSection: View {
     @AppStorage(DefaultsKey.panelUtilityCommandBar) private var showCommandBar = true
     @AppStorage(DefaultsKey.panelUtilityScreenRecorder) private var showScreenRecorder = true
     @AppStorage(DefaultsKey.panelUtilityPortManager) private var showPortManager = true
+    @AppStorage(DefaultsKey.panelUtilityScreenOff) private var showScreenOff = true
+    @AppStorage(DefaultsKey.panelUtilityAudioDownload) private var showAudioDownload = true
     @ObservedObject private var recorder = ScreenRecorderService.shared
     @AppStorage(DefaultsKey.clipboardHistoryEnabled) private var clipboardEnabled = false
     @AppStorage(DefaultsKey.panelUtilityOrder) private var utilityOrderRaw = ""
@@ -784,6 +796,8 @@ struct UtilitiesSection: View {
         case .screenshot: return showScreenshot
         case .screenRecorder: return showScreenRecorder
         case .portManager: return showPortManager
+        case .screenOff: return showScreenOff
+        case .audioDownload: return showAudioDownload
         }
     }
 
@@ -886,8 +900,8 @@ struct UtilitiesSection: View {
                                 permissionAction: cleaningNeedsAccessibility ? grantAccessibility : nil,
                                 action: startCleaning)
         case .screenOCR:
-            UtilityActionButton(title: l10n.s.ocrName,
-                                caption: ocrCaption,
+            UtilityActionButton(title: GlobalShortcutRole.captureText.title(l10n.s),
+                                caption: captureCaption("Copies the text in the area you select"),
                                 systemImage: "text.viewfinder",
                                 isEditing: editing,
                                 showsDragHandle: true,
@@ -895,16 +909,16 @@ struct UtilitiesSection: View {
                                 needsAttention: !permissions.screenRecording,
                                 permissionButtonTitle: l10n.s.permissionRequest,
                                 permissionAction: permissions.screenRecording ? nil : grantScreenRecordingPermission,
-                                shortcutHint: shortcutHint(.screenOCR),
+                                shortcutHint: shortcutHint(.captureText),
                                 action: {
                                     appDelegate()?.closePopover()
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                                        ScreenTextService.shared.capture()
+                                        CaptureService.shared.capture(.text)
                                     }
                                 })
         case .screenshot:
-            UtilityActionButton(title: FeatureStrings.screenshot(l10n.language).pageTitle,
-                                caption: screenshotCaption,
+            UtilityActionButton(title: "Capture",
+                                caption: captureCaption("Saves the area you select and copies it"),
                                 systemImage: "camera.viewfinder",
                                 isEditing: editing,
                                 showsDragHandle: true,
@@ -912,14 +926,11 @@ struct UtilitiesSection: View {
                                 needsAttention: !permissions.screenRecording,
                                 permissionButtonTitle: l10n.s.permissionRequest,
                                 permissionAction: permissions.screenRecording ? nil : grantScreenRecordingPermission,
-                                shortcutHint: shortcutHint(.screenshot),
-                                accessoryTitle: FeatureStrings.recentCaptures(l10n.language).title,
-                                accessorySystemImage: "clock.arrow.circlepath",
-                                accessoryAction: showRecentCaptures,
+                                shortcutHint: shortcutHint(.captureRegion),
                                 action: {
                                     appDelegate()?.closePopover()
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                                        ScreenshotService.shared.capture()
+                                        CaptureService.shared.capture(.region)
                                     }
                                 })
         case .screenRecorder:
@@ -1028,6 +1039,31 @@ struct UtilitiesSection: View {
                                 showsDragHandle: true,
                                 visibility: $showPortManager,
                                 action: { showPortManagerPanel = true })
+        case .screenOff:
+            UtilityActionButton(title: FeatureStrings.quickToggles(l10n.language).displayOffTitle,
+                                caption: FeatureStrings.quickToggles(l10n.language).displayOffCaption,
+                                systemImage: "display",
+                                isEditing: editing,
+                                showsDragHandle: true,
+                                visibility: $showScreenOff,
+                                action: {
+                                    appDelegate()?.closePopover()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                        ScreenOffManager.shared.start()
+                                    }
+                                })
+        case .audioDownload:
+            UtilityActionButton(title: FeatureStrings.audioDownload(l10n.language).panelTitle,
+                                caption: FeatureStrings.audioDownload(l10n.language).panelCaption,
+                                systemImage: "waveform.badge.plus",
+                                isEditing: editing,
+                                showsDragHandle: true,
+                                visibility: $showAudioDownload,
+                                shortcutHint: shortcutHint(.audioDownload),
+                                action: {
+                                    appDelegate()?.closePopover()
+                                    AudioDownloadService.shared.downloadCopiedLink()
+                                })
         }
     }
 
@@ -1042,9 +1078,9 @@ struct UtilitiesSection: View {
         return role.assignedShortcut()?.displayString
     }
 
-    private var ocrCaption: String {
+    private func captureCaption(_ caption: String) -> String {
         permissions.screenRecording
-            ? l10n.s.ocrCaption
+            ? caption
             : "\(l10n.s.permissionRequired): \(l10n.s.permissionScreenRecording)"
     }
 
@@ -1063,12 +1099,6 @@ struct UtilitiesSection: View {
         return recorder.isRecording
             ? RecorderSupport.elapsedLabel(seconds: recorder.elapsedSeconds)
             : strings.panelCaption
-    }
-
-    private var screenshotCaption: String {
-        permissions.screenRecording
-            ? FeatureStrings.screenshot(l10n.language).panelCaption
-            : "\(l10n.s.permissionRequired): \(l10n.s.permissionScreenRecording)"
     }
 
     private var cameraPreviewCaption: String {
@@ -1105,6 +1135,8 @@ struct UtilitiesSection: View {
         showQuickLauncher = true
         showCommandBar = true
         showPortManager = true
+        showScreenOff = true
+        showAudioDownload = true
     }
 
     private func grantAccessibility() {
@@ -1116,7 +1148,7 @@ struct UtilitiesSection: View {
 private enum ControlPanelItem: String, PanelOrderItem, Identifiable {
     case mouseScroll, smoothScroll, linearScroll, focusFollowsMouse, mouseAcceleration, mouseNavigation, switcher, cutPaste, autoQuit, shelf, windowMaximize, dockPreview, keyDebounce,
          dockClick, dockClickHide, dockClickCycle, middleClick, textSnippets, radialMenu, mouseButtonShortcuts, superKey,
-         mouseClickDebounce, notch, spacesOrder
+         mouseClickDebounce, notch, spacesOrder, trackpadFlip
 
     var id: String { rawValue }
 
@@ -1146,12 +1178,13 @@ private enum ControlPanelItem: String, PanelOrderItem, Identifiable {
         case .mouseButtonShortcuts: return .mouseButtonShortcuts
         case .superKey: return .superKey
         case .mouseClickDebounce: return .mouseClickDebounce
+        case .trackpadFlip: return .trackpadFlip
         }
     }
 }
 
-/// Groups the quick controls so the section stays short: categories start
-/// collapsed and remember whether the user opened them.
+/// Groups the quick controls once there are too many for one plain list:
+/// categories start collapsed and remember whether the user opened them.
 private enum ControlCategory: String, CaseIterable, Identifiable {
     case windows, inputDevices, files
 
@@ -1163,7 +1196,7 @@ private enum ControlCategory: String, CaseIterable, Identifiable {
              .spacesOrder:
             return .windows
         case .mouseScroll, .smoothScroll, .linearScroll, .focusFollowsMouse, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick, .keyDebounce,
-             .textSnippets, .radialMenu, .superKey, .mouseClickDebounce:
+             .textSnippets, .radialMenu, .superKey, .mouseClickDebounce, .trackpadFlip:
             return .inputDevices
         case .cutPaste, .shelf:
             return .files
@@ -1184,6 +1217,9 @@ struct QuickControlsSection: View {
     @ObservedObject private var keyDebounce = KeyboardDebounceService.shared
     @ObservedObject private var middleClick = MiddleClickService.shared
     @ObservedObject private var shelf = ShelfService.shared
+    @ObservedObject private var trackpadFlip = TrackpadFlipService.shared
+    @AppStorage(DefaultsKey.trackpadFlipEnabled) private var trackpadFlipEnabled = true
+    @AppStorage(DefaultsKey.panelControlTrackpadFlip) private var showTrackpadFlip = true
     @AppStorage(DefaultsKey.scrollInverterEnabled) private var invertVertical = false
     @AppStorage(DefaultsKey.scrollInverterHorizontalEnabled) private var invertHorizontal = false
     @AppStorage(DefaultsKey.focusFollowsMouseEnabled) private var focusFollowsMouseEnabled = false
@@ -1254,12 +1290,36 @@ struct QuickControlsSection: View {
                      supportsEditing: true,
                      resetAction: resetPanelDefaults) { editing in
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(ControlCategory.allCases) { category in
-                    categoryView(category, editing: editing)
+                if groupsControls(editing: editing) {
+                    ForEach(ControlCategory.allCases) { category in
+                        categoryView(category, editing: editing)
+                    }
+                } else {
+                    controlRows(items(editing: editing), editing: editing)
                 }
             }
             .onAppear {
                 MiddleClickService.shared.refreshDragGestureConflict()
+            }
+        }
+    }
+
+    /// A short list shows its rows straight away; only a long one folds into
+    /// categories.
+    private static let plainListLimit = 8
+
+    private func groupsControls(editing: Bool) -> Bool {
+        items(editing: editing).count > Self.plainListLimit
+    }
+
+    private func controlRows(_ rows: [ControlPanelItem], editing: Bool) -> some View {
+        PanelRowGroup(items: rows, showsDragHandles: editing) { item in
+            PanelReorderableItem(item: item,
+                                 isEnabled: editing,
+                                 previewsAsCard: true,
+                                 order: itemOrderBinding,
+                                 dragging: $draggingItem) {
+                itemView(item, editing: editing)
             }
         }
     }
@@ -1269,46 +1329,32 @@ struct QuickControlsSection: View {
         let categoryItems = items(editing: editing).filter { ControlCategory.category(for: $0) == category }
         if !categoryItems.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                categoryHeader(category, items: categoryItems, editing: editing)
+                categoryHeader(category, editing: editing)
                 if editing || isExpanded(category) {
-                    PanelRowGroup(items: categoryItems, showsDragHandles: editing) { item in
-                        PanelReorderableItem(item: item,
-                                             isEnabled: editing,
-                                             previewsAsCard: true,
-                                             order: itemOrderBinding,
-                                             dragging: $draggingItem) {
-                            itemView(item, editing: editing)
-                        }
-                    }
+                    controlRows(categoryItems, editing: editing)
                 }
             }
         }
     }
 
-    private func categoryHeader(_ category: ControlCategory,
-                                items categoryItems: [ControlPanelItem],
-                                editing: Bool) -> some View {
-        let enabledCount = categoryItems.filter(isEnabled).count
-        return Button {
+    private func categoryHeader(_ category: ControlCategory, editing: Bool) -> some View {
+        Button {
             guard !editing else { return }
             withAnimation(.easeOut(duration: 0.15)) {
                 setExpanded(category, !isExpanded(category))
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8.5, weight: .bold))
+                if !editing {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded(category) ? 90 : 0))
+                }
+                Text(title(for: category))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(editing || isExpanded(category) ? 90 : 0))
-                Text(title(for: category).uppercased())
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .tracking(0.5)
                 Spacer(minLength: 0)
-                Text("\(enabledCount)/\(categoryItems.count)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(enabledCount > 0 ? Color.accentColor : Color.secondary)
-                    .monospacedDigit()
             }
             .contentShape(Rectangle())
         }
@@ -1337,35 +1383,6 @@ struct QuickControlsSection: View {
         case .windows: windowsExpanded = expanded
         case .inputDevices: inputExpanded = expanded
         case .files: filesExpanded = expanded
-        }
-    }
-
-    private func isEnabled(_ item: ControlPanelItem) -> Bool {
-        switch item {
-        case .mouseScroll: return scrollDirectionEnabled
-        case .smoothScroll: return smoothScrollEnabled
-        case .linearScroll: return linearScrollEnabled
-        case .focusFollowsMouse: return focusFollowsMouseEnabled
-        case .mouseAcceleration: return mouseAccelerationDisabled
-        case .mouseNavigation: return mouseNavigationEnabled
-        case .switcher: return switcherEnabled
-        case .cutPaste: return cutPasteEnabled
-        case .autoQuit: return autoQuitEnabled
-        case .shelf: return shelfEnabled
-        case .windowMaximize: return windowMaximizeEnabled
-        case .dockPreview: return dockPreviewEnabled
-        case .keyDebounce: return keyDebounceEnabled
-        case .dockClick: return dockClickEnabled
-        case .dockClickHide: return dockClickHideEnabled
-        case .dockClickCycle: return dockClickCycleEnabled
-        case .spacesOrder: return spacesOrderEnabled
-        case .middleClick: return middleClickEnabled
-        case .textSnippets: return textSnippetsEnabled
-        case .notch: return notchEnabled
-        case .radialMenu: return radialMenuEnabled
-        case .mouseButtonShortcuts: return mouseButtonShortcutsEnabled || spacesEnabled
-        case .superKey: return superKeyEnabled
-        case .mouseClickDebounce: return mouseClickDebounceEnabled
         }
     }
 
@@ -1447,6 +1464,7 @@ struct QuickControlsSection: View {
         case .mouseButtonShortcuts: return showMouseButtonShortcuts
         case .superKey: return showSuperKey
         case .mouseClickDebounce: return showMouseClickDebounce
+        case .trackpadFlip: return showTrackpadFlip
         }
     }
 
@@ -1708,6 +1726,20 @@ struct QuickControlsSection: View {
                     DockClickService.shared.syncWithPreferences()
                     requestAccessibilityIfNeeded(enabled)
                 }
+        case .trackpadFlip:
+            let flipText = FeatureStrings.trackpadFlip(l10n.language)
+            PanelToggleRow(title: flipText.toggle,
+                           caption: trackpadFlipEnabled && trackpadFlip.flipFailed ? flipText.failed
+                               : (trackpadFlip.trackpadName == nil ? flipText.noTrackpad : flipText.caption),
+                           systemImage: AppFeature.trackpadFlip.symbolName,
+                           isOn: $trackpadFlipEnabled,
+                           isEditing: editing,
+                           showsDragHandle: true,
+                           visibility: $showTrackpadFlip,
+                           needsAttention: trackpadFlipEnabled && trackpadFlip.flipFailed)
+                .onChange(of: trackpadFlipEnabled) { _, _ in
+                    TrackpadFlipService.shared.syncWithPreferences()
+                }
         case .middleClick:
             PanelToggleRow(title: l10n.s.middleClickEnable,
                            caption: middleClickCaption,
@@ -1937,6 +1969,7 @@ struct QuickControlsSection: View {
         showLinearScroll = true
         showSmoothScroll = true
         showMouseClickDebounce = true
+        showTrackpadFlip = true
         windowsExpanded = false
         inputExpanded = false
         filesExpanded = false
@@ -2073,6 +2106,8 @@ struct QuickControlsSection: View {
 // Internal (not private): the quick toggles tab builds its rows from the same
 // component, so every action row in the panel looks and behaves the same.
 struct UtilityActionButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.notchPresentation) private var notchPresentation
     let title: String
     let caption: String
     let systemImage: String
@@ -2155,7 +2190,7 @@ struct UtilityActionButton: View {
                 Label(accessoryTitle, systemImage: accessorySystemImage ?? "clock")
                     .font(.system(size: 9.5, weight: .semibold))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panelBordered)
             .controlSize(.mini)
         }
     }
@@ -2196,14 +2231,8 @@ struct UtilityActionButton: View {
             } else {
                 if let shortcutHint {
                     Text(shortcutHint)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
                         .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
-                        )
                 }
                 if showChevron {
                     Image(systemName: "chevron.right")
@@ -2221,13 +2250,13 @@ struct UtilityActionButton: View {
             Label(permissionButtonTitle ?? "", systemImage: "hand.raised.fill")
                 .font(.system(size: 10, weight: .semibold))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.panelBordered)
         .controlSize(.mini)
     }
 
     private var iconColor: Color {
         if isHiddenInEditor { return .secondary }
-        return needsAttention ? .orange : .accentColor
+        return needsAttention ? .orange : PanelSurface.accentIcon(for: colorScheme, island: notchPresentation)
     }
 
     private var captionColor: Color {
@@ -2260,6 +2289,8 @@ struct PanelToggleRow: View {
     /// shown only outside edit mode.
     var accessoryTitle: String? = nil
     var accessoryAction: (() -> Void)? = nil
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.notchPresentation) private var notchPresentation
 
     var body: some View {
         rowContent
@@ -2313,7 +2344,7 @@ struct PanelToggleRow: View {
                         Label(permissionButtonTitle ?? "", systemImage: "hand.raised.fill")
                             .font(.system(size: 9.5, weight: .semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panelBordered)
                     .controlSize(.mini)
                 }
                 if !isEditing, let accessoryTitle, let accessoryAction {
@@ -2323,7 +2354,7 @@ struct PanelToggleRow: View {
                         Label(accessoryTitle, systemImage: "arrow.up.forward.square")
                             .font(.system(size: 9.5, weight: .semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panelBordered)
                     .controlSize(.mini)
                 }
             }
@@ -2351,7 +2382,7 @@ struct PanelToggleRow: View {
     private var iconColor: Color {
         if isHiddenInEditor { return .secondary }
         if needsAttention { return .orange }
-        return isOn ? .accentColor : .secondary
+        return isOn ? PanelSurface.accentIcon(for: colorScheme, island: notchPresentation) : .secondary
     }
 
     private var captionColor: Color {
@@ -2404,7 +2435,7 @@ struct PanelRowGroup<Item: Hashable, Row: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element) { index, item in
                 if index > 0 {
-                    Divider()
+                    GlassDivider()
                         .padding(.leading, PanelRowMetrics.separatorInset(island: notchPresentation)
                                     + (showsDragHandles ? PanelRowMetrics.dragHandleWidth + PanelRowMetrics.iconSpacing : 0))
                         .padding(.trailing, PanelRowMetrics.horizontalInset(island: notchPresentation))
@@ -2426,8 +2457,7 @@ struct PanelRowHighlight: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: notchPresentation ? 14 : 7, style: .continuous)
-            .fill((notchPresentation ? Color.white : Color.primary)
-                .opacity(isVisible ? (notchPresentation ? 0.08 : 0.06) : 0))
+            .glassFill(isVisible ? .primary(notchPresentation ? 0.08 : 0.06) : .clear)
             .padding(notchPresentation ? 4 : 3)
     }
 }
@@ -2479,9 +2509,8 @@ struct PanelBetaBadge: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 8, weight: .bold))
-            .tracking(0.4)
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
             .foregroundStyle(.orange)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
@@ -2505,10 +2534,15 @@ struct PanelBetaBadge: View {
 /// content is taller than the screen.
 private struct OverlayScrollView<Content: View>: NSViewRepresentable {
     @Binding var measuredHeight: CGFloat
+    /// Sizes the view to its content up to this height; nil fills the frame it
+    /// is given.
+    let maxHeight: CGFloat?
     let content: Content
 
-    init(measuredHeight: Binding<CGFloat>, @ViewBuilder content: () -> Content) {
+    init(measuredHeight: Binding<CGFloat>, maxHeight: CGFloat? = nil,
+         @ViewBuilder content: () -> Content) {
         _measuredHeight = measuredHeight
+        self.maxHeight = maxHeight
         self.content = content()
     }
 
@@ -2545,6 +2579,17 @@ private struct OverlayScrollView<Content: View>: NSViewRepresentable {
         if h > 1, abs(h - measuredHeight) > 0.5 {
             DispatchQueue.main.async { measuredHeight = h }
         }
+    }
+
+    /// Measured in the same layout pass that shows the content. Waiting for
+    /// `measuredHeight` drew one frame at the wrong height, a visible jump each
+    /// time the panel opened or changed page.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let maxHeight, let host = context.coordinator.host else { return nil }
+        let width = proposal.width ?? host.fittingSize.width
+        // Whole points only: the panel hangs from its bottom edge, so half a
+        // point of content nudged the logo and tabs by a pixel between pages.
+        return CGSize(width: width, height: min(host.fittingSize.height.rounded(.up), maxHeight))
     }
 
     /// Wire the hosting view to report its natural height into `measuredHeight`
@@ -2585,6 +2630,22 @@ private final class HeightReportingHostingView<Content: View>: NSHostingView<Con
     override func layout() {
         super.layout()
         onLayout?()
+    }
+}
+
+private extension View {
+    /// Lays a page out at the height it was measured at. Given that height as
+    /// a limit instead, some pages came out shorter and were centered in the
+    /// rest, so System and Disks sat a few points lower than other tabs.
+    func keepingPanelPageHeight() -> some View {
+        fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// SwiftUI centers content in a window of another height. Pinned here, a
+    /// taller or shorter page can only ever move the panel's bottom edge.
+    func pinnedToPanelTop() -> some View {
+        frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -2662,7 +2723,7 @@ struct UpdateBanner: View {
                         .foregroundStyle(tintColor)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(.white))
+                        .background(Capsule().fill(.white))  // glass-fill: a pill on the coloured update banner
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -2704,7 +2765,7 @@ struct UpdateBanner: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
+                .glassFill(.primary(0.06))
         )
     }
 }
@@ -2819,7 +2880,7 @@ struct KeepAwakeCard: View {
 
                 optionsDisclosure
 
-                Divider()
+                GlassDivider()
 
                 optionRow(title: l10n.s.clamshellTitle,
                           caption: clamshellCaption,
@@ -2847,7 +2908,7 @@ struct KeepAwakeCard: View {
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
-                    Text(l10n.s.keepAwakeOptions)
+                    Text(l10n.s.panelAdvancedOptions)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
@@ -2884,7 +2945,7 @@ struct KeepAwakeCard: View {
                             Button(l10n.s.permissionRequest) {
                                 grantAccessibility()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.panelBordered)
                             .controlSize(.small)
                         }
                     }
@@ -3261,9 +3322,9 @@ struct KeepAwakeChipStyle: ButtonStyle {
             .padding(.horizontal, 8)
             .frame(minHeight: 22)
             .frame(maxWidth: .infinity)
-            .background(Capsule().fill(isSelected
-                ? Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1)
-                : Color.primary.opacity(configuration.isPressed ? 0.16 : 0.07)))
+            .background(Capsule().glassFill(isSelected
+                ? .accent(configuration.isPressed ? 0.8 : 1)
+                : .primary(configuration.isPressed ? 0.16 : 0.07)))
             .contentShape(Capsule())
     }
 }

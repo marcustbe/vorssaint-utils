@@ -41,8 +41,8 @@ struct CPUCoreMatrix: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+        .glassBackground(.primary(0.025), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).glassBorder(.primary(0.12), lineWidth: 1))
     }
 
     private func coreGroup(_ segment: CPUCoreSegment, strings: CPUCoreFeatureStrings) -> some View {
@@ -73,10 +73,10 @@ struct CPUCoreMatrix: View {
         let increasedContrast = contrast == .increased
         return GeometryReader { proxy in
             ZStack(alignment: .bottom) {
-                Rectangle().fill(Color.primary.opacity(0.035))
+                Rectangle().glassFill(.primary(0.035))
                 if let value {
                     Rectangle()
-                        .fill(Color.primary.opacity(0.78))
+                        .glassFill(.primary(0.78))
                         .frame(height: proxy.size.height * value)
                 } else {
                     Text("–").font(.subheadline).foregroundStyle(.secondary)
@@ -86,7 +86,7 @@ struct CPUCoreMatrix: View {
             .clipShape(RoundedRectangle(cornerRadius: 2))
             .overlay {
                 RoundedRectangle(cornerRadius: 2)
-                    .strokeBorder(Color.primary.opacity(increasedContrast ? 0.65 : 0.25),
+                    .glassBorder(.primary(increasedContrast ? 0.65 : 0.25),
                                   style: StrokeStyle(lineWidth: increasedContrast ? 1.5 : 0.75,
                                                      dash: value == nil ? [2, 2] : []))
             }

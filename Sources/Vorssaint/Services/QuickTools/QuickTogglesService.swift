@@ -289,12 +289,11 @@ final class QuickTogglesService: ObservableObject {
         }
     }
 
+    /// Blacks the screens out instead of sleeping the display: display sleep
+    /// (`pmset displaysleepnow`) locked the Mac, and this keeps it working.
     func turnDisplayOff() {
-        guard available, beginRun(.displayOff) else { return }
-        workQueue.async {
-            let result = Shell.run("/usr/bin/pmset", ["displaysleepnow"])
-            self.finishRun(.displayOff, state: result.status == 0 ? nil : .failed)
-        }
+        guard available else { return }
+        ScreenOffManager.shared.start()
     }
 
     func startScreenSaver() {

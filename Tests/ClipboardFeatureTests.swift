@@ -282,6 +282,10 @@ enum ClipboardFeatureTests {
                    width: defaults.double(forKey: DefaultsKey.clipboardHistoryWindowWidth),
                    height: defaults.double(forKey: DefaultsKey.clipboardHistoryWindowHeight))
         }
+        /// The list has one size, so only its place is restored.
+        func placed(_ saved: NSRect) -> NSRect {
+            NSRect(origin: saved.origin, size: NSSize(width: 560, height: 420))
+        }
         func reopen() {
             panel.shown = false
             host.position(panel)
@@ -301,22 +305,9 @@ enum ClipboardFeatureTests {
         notify(NSWindow.didMoveNotification)
         panel.level = .normal
         reopen()
-        suite.expect(panel.frame == NSRect(x: 350, y: 300, width: 700, height: 500)
+        suite.expect(panel.frame == NSRect(x: 350, y: 300, width: 560, height: 420)
                      && panel.level.rawValue == NSWindow.Level.statusBar.rawValue + 1,
                      "a dragged list reopens at the saved origin and above floating windows")
-        for (edge, frame) in [
-            ("left", NSRect(x: 300, y: 300, width: 750, height: 500)),
-            ("bottom", NSRect(x: 300, y: 250, width: 750, height: 550)),
-            ("bottom left", NSRect(x: 250, y: 200, width: 800, height: 600)),
-        ] {
-            finishResize(to: frame)
-            suite.expect(savedFrame() == frame,
-                         "finishing a \(edge) resize saves the new origin along with its size")
-            reopen()
-            suite.expect(panel.frame == frame,
-                         "closing and reopening after a \(edge) resize preserves the whole frame")
-        }
-
         let compact = savedFrame()
         host.adjustingPanelFrame = true
         panel.setFrame(NSRect(x: 100, y: 150, width: 900, height: 650), display: false)
@@ -339,8 +330,9 @@ enum ClipboardFeatureTests {
         suite.expect(savedFrame() == NSRect(x: 80, y: 140, width: 820, height: 620),
                      "a user resize with preview saves its actual origin and compact dimensions")
         reopen()
-        suite.expect(panel.frame == previewFrame,
-                     "reopening with preview restores the final user resize without adding its size twice")
+        suite.expect(panel.frame.origin == previewFrame.origin
+                     && panel.frame.size == host.preferredPanelSize(visibleFrame: screen),
+                     "reopening with preview keeps the chosen place at the preview's own size")
         let chosen = savedFrame()
         host.quickPreviewPresented = false
         host.resize(panel, to: host.preferredPanelSize(visibleFrame: screen),
@@ -356,7 +348,7 @@ enum ClipboardFeatureTests {
                      "card placement, movement and resize notifications leave the list geometry intact")
         host.quickLayout = .list
         reopen()
-        suite.expect(panel.frame == chosen, "returning from the cards restores the list's chosen frame")
+        suite.expect(panel.frame == placed(chosen), "returning from the cards restores the list's chosen place")
 
         panel.shown = false
         panel.setFrame(NSRect(x: 150, y: 150, width: 900, height: 700), display: false)
@@ -364,7 +356,7 @@ enum ClipboardFeatureTests {
         notify(NSWindow.didEndLiveResizeNotification)
         suite.expect(savedFrame() == chosen, "hidden panel callbacks cannot replace the chosen geometry")
         reopen()
-        suite.expect(panel.frame == chosen, "reopening ignores movements of the hidden panel")
+        suite.expect(panel.frame == placed(chosen), "reopening ignores movements of the hidden panel")
 
         let otherScreen = NSRect(x: -1440, y: 0, width: 1440, height: 900)
         PanelPlacementHost.Screen.screens.append(.init(visibleFrame: otherScreen))
@@ -372,7 +364,7 @@ enum ClipboardFeatureTests {
         notify(NSWindow.didMoveNotification)
         let otherFrame = savedFrame()
         reopen()
-        suite.expect(panel.frame == otherFrame && otherScreen.contains(panel.frame),
+        suite.expect(panel.frame == placed(otherFrame) && otherScreen.contains(panel.frame),
                      "a saved move restores on the other display while the pointer stays on the first")
         PanelPlacementHost.Screen.screens = screens
         reopen()
@@ -1291,20 +1283,20 @@ enum ClipboardFeatureTests {
         placementPanel.level = .normal
         placement.position(placementPanel)
         checkLevel("List")
-        suite.expect(placementPanel.styleMask.contains(.resizable)
+        suite.expect(!placementPanel.styleMask.contains(.resizable)
                      && placementPanel.frame.size == NSSize(width: 560, height: 420)
                      && abs(placementPanel.frame.midX - placementScreen.midX) < 1,
-               "the list opens as a resizable window at its original size, centered: \(placementPanel.frame)")
+               "the list opens at a fixed size that cannot be dragged, centered: \(placementPanel.frame)")
         placementPanel.setFrame(NSRect(origin: placementPanel.frame.origin, size: NSSize(width: 700, height: 500)),
                                 display: false)
         placement.savePanelSize(placementPanel)
         placement.position(placementPanel)
-        suite.expect(placementPanel.frame.size == NSSize(width: 700, height: 500),
-               "the list reopens at the size the user gave it")
+        suite.expect(placementPanel.frame.size == NSSize(width: 560, height: 420),
+               "the list ignores an old saved size and keeps its fixed size")
         placementDefaults.set(100.0, forKey: DefaultsKey.clipboardHistoryWindowX)
         placementDefaults.set(200.0, forKey: DefaultsKey.clipboardHistoryWindowY)
         placement.position(placementPanel)
-        suite.expect(placementPanel.frame == NSRect(x: 100, y: 200, width: 700, height: 500),
+        suite.expect(placementPanel.frame == NSRect(x: 100, y: 200, width: 560, height: 420),
                "reopening the list reads its saved coordinates and restores its frame")
         placement.quickLayout = .cards
         placement.position(placementPanel)
@@ -1344,8 +1336,8 @@ enum ClipboardFeatureTests {
                "preview expansion keeps the chosen display and brings the larger window into view")
         placement.quickPreviewPresented = true
         placement.position(placementPanel)
-        suite.expect(placementPanel.frame.size == NSSize(width: 980, height: 580),
-               "the preview widens the list's chosen size")
+        suite.expect(placementPanel.frame.size.width > 560 && placementPanel.frame.size.height >= 420,
+               "the preview widens the fixed list: \(placementPanel.frame.size)")
         placement.quickPreviewPresented = false
         placement.quickLayout = .cards
         placement.position(placementPanel)
@@ -1354,8 +1346,8 @@ enum ClipboardFeatureTests {
         placement.savePanelSize(placementPanel)
         placement.quickLayout = .list
         placement.position(placementPanel)
-        suite.expect(placementPanel.frame.size == NSSize(width: 700, height: 500),
-               "the shelf leaves the list's chosen size alone")
+        suite.expect(placementPanel.frame.size == NSSize(width: 560, height: 420),
+               "back from the shelf, the list keeps its fixed size")
         var resizeScreen = placementScreen
         let sizeLimit = ClipboardPanelSizeLimit(minimumContentSize: { placement.panelMinimumContentSize() },
                                                visibleFrame: { _ in resizeScreen })
@@ -2171,7 +2163,6 @@ enum ClipboardFeatureTests {
         }
 
         ClipboardHistoryWriteTests.run(suite)
-        ClipboardHistoryImageEditorTests.run(suite)
         ClipboardHistoryAccessTests.run(suite)
 
         let pasteboardAccess = GeneralPasteboardAccess(label: "Vorssaint.Tests.PasteboardAccess")

@@ -295,8 +295,8 @@ private struct MenuBarPanelMiniature: View {
             bubble.fill(Color(nsColor: .windowBackgroundColor))
                 .shadow(color: Color.black.opacity(colorScheme == .light ? 0.16 : 0.5), radius: 10, y: 5)
             bubble.fill(.regularMaterial)
-            bubble.fill(PanelSurface.baseFill(for: colorScheme))
-            bubble.stroke(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+            bubble.fill(PanelSurface.panelFill(for: colorScheme))
+            bubble.glassStroke(.line, lineWidth: 0.7)
         }
     }
 
@@ -314,25 +314,24 @@ private struct MenuBarPanelMiniature: View {
                         .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary.opacity(0.86))
-                .background(isActive ? activeFill : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(isActive ? PanelSurface.accentIcon(for: colorScheme) : Color.secondary.opacity(0.86))
+                .glassBackground(isActive ? activeFill : .clear,
+                                 in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .help(id.title(l10n.s))
                 .accessibilityLabel(id.title(l10n.s))
                 .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
         .padding(3)
-        .background(PanelSurface.cardFill(for: colorScheme),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .glassBackground(.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                .glassBorder(.line, lineWidth: 0.7)
         }
     }
 
-    private var activeFill: Color {
-        colorScheme == .light ? Color.accentColor.opacity(0.13) : Color.accentColor.opacity(0.20)
+    private var activeFill: GlassFill {
+        colorScheme == .light ? .accent(0.13) : GlassFill(light: 0, dark: 0.18)
     }
 
     private var openTab: some View {
@@ -351,18 +350,17 @@ private struct MenuBarPanelMiniature: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .background(PanelSurface.cardFill(for: colorScheme),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .glassBackground(.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                .glassBorder(.line, lineWidth: 0.7)
         }
         .accessibilityHidden(true)
     }
 
     private func placeholderLine(width: CGFloat) -> some View {
         Capsule()
-            .fill(PanelSurface.controlFill(for: colorScheme))
+            .glassFill(.control)
             .frame(width: width, height: 5)
     }
 
@@ -380,11 +378,10 @@ private struct MenuBarPanelMiniature: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
             .frame(height: 18)
-            .background(PanelSurface.cardFill(for: colorScheme),
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .glassBackground(.card, in: Capsule(style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                Capsule(style: .continuous)
+                    .glassBorder(.line, lineWidth: 0.7)
             }
     }
 }

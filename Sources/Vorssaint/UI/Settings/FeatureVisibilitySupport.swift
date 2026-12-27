@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, appRing, altTab, commandBar, killProcess, portManager, boothMic, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes, support
 }
 
@@ -48,21 +48,25 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
     case quickToggles
     case quitApps
     case screenshot
-    case screenshotScrolling
     case screenRecorder
     case colorPicker
-    case screenOCR
-    case screenQR
     case micMute
     case cameraPreview
     case wallpaper
     case scratchpad
+    case emojiPicker
+    case teleprompter
+    case terminal
     case cleaningMode
     case soundOutputSwitcher
     case keyboardBrightnessShortcuts
     case fanControl
     case monitorAlerts
     case windowMaximizer
+    case trackpadToggle
+    case trackpadFlip
+    case sideButtonScroll
+    case audioDownload
 
     var page: SettingsPage {
         switch self {
@@ -71,16 +75,17 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
             return .general
         case .keepAwake, .brightness, .extraBrightness, .bluetoothSleep: return .energy
         case .scrollDirection, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-             .middleClick, .mouseClickDebounce:
+             .middleClick, .mouseClickDebounce, .sideButtonScroll:
             return .mouse
         case .switcher: return .switcher
         case .dock, .dockClick, .spacesOrder: return .dock
         case .finderCutPaste, .finderRename, .finderNewFile: return .cutPaste
         case .clipboardHistory, .pastePlain: return .clipboard
         case .quickLauncher, .quickToggles, .quitApps, .micMute, .cameraPreview, .wallpaper, .scratchpad,
-             .cleaningMode:
+             .emojiPicker, .teleprompter, .terminal, .cleaningMode,
+             .trackpadToggle, .trackpadFlip, .audioDownload:
             return .quickTools
-        case .screenshot, .screenshotScrolling, .screenRecorder, .colorPicker, .screenOCR, .screenQR:
+        case .screenshot, .screenRecorder, .colorPicker:
             return .screenshot
         case .keyboardBrightnessShortcuts: return .shortcuts
         case .fanControl, .monitorAlerts: return .monitor
@@ -384,6 +389,8 @@ extension AppFeature {
             return FeatureSettingsDestination(.general, sectionAnchor: .audioPriority)
         case .micMute:
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .micMute)
+        case .boothMic:
+            return FeatureSettingsDestination(.boothMic)
         case .musicBlock:
             return FeatureSettingsDestination(.general, sectionAnchor: .musicBlocking)
 
@@ -404,10 +411,15 @@ extension AppFeature {
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .quitApps)
         case .colorPicker:
             return FeatureSettingsDestination(.screenshot, sectionAnchor: .colorPicker)
-        case .screenOCR:
-            return FeatureSettingsDestination(.screenshot, sectionAnchor: .screenOCR)
+        case .capture:
+            return FeatureSettingsDestination(.screenshot, sectionAnchor: .screenshot)
         case .cleaningMode:
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .cleaningMode)
+        // A panel tile with nothing to set; its page is the tools page.
+        case .screenOff: return FeatureSettingsDestination(.quickTools)
+        case .emojiPicker: return FeatureSettingsDestination(.quickTools, sectionAnchor: .emojiPicker)
+        case .teleprompter: return FeatureSettingsDestination(.quickTools, sectionAnchor: .teleprompter)
+        case .terminal: return FeatureSettingsDestination(.quickTools, sectionAnchor: .terminal)
         case .mediaTools: return FeatureSettingsDestination(.media)
         case .cleaner: return FeatureSettingsDestination(.cleaner)
         case .uninstaller: return FeatureSettingsDestination(.uninstaller)
@@ -415,8 +427,6 @@ extension AppFeature {
         case .portManager: return FeatureSettingsDestination(.portManager)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
-        case .screenshot:
-            return FeatureSettingsDestination(.screenshot, sectionAnchor: .screenshot)
         case .cameraPreview:
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .cameraPreview)
         case .wallpaper:
@@ -434,6 +444,12 @@ extension AppFeature {
         case .notchWatch: return FeatureSettingsDestination(notch: .module(.watch))
         case .notchMascot: return FeatureSettingsDestination(.notchMascot)
         case .radialMenu: return FeatureSettingsDestination(.radialMenu)
+        case .appRing: return FeatureSettingsDestination(.appRing)
+        case .altTab: return FeatureSettingsDestination(.altTab)
+        case .trackpadToggle: return FeatureSettingsDestination(.quickTools, sectionAnchor: .trackpadToggle)
+        case .trackpadFlip: return FeatureSettingsDestination(.quickTools, sectionAnchor: .trackpadFlip)
+        case .sideButtonScroll: return FeatureSettingsDestination(.mouse, sectionAnchor: .sideButtonScroll)
+        case .audioDownload: return FeatureSettingsDestination(.quickTools, sectionAnchor: .audioDownload)
         case .scratchpad:
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .scratchpad)
         case .commandBar: return FeatureSettingsDestination(.commandBar)
@@ -463,7 +479,7 @@ enum FeatureVisibilitySupport {
         case .energy: return [.keepAwake, .brightness, .extraBrightness, .bluetoothSleep]
         case .monitor: return monitorFeatures
         case .mouse: return [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-                             .middleClick, .mouseClickDebounce]
+                             .middleClick, .mouseClickDebounce, .sideButtonScroll]
         case .switcher: return [.switcher]
         case .dock: return [.dockPreview, .dockClick, .spacesOrder]
         case .windowLayout: return [.windowLayout, .windowMaximizer]
@@ -474,7 +490,8 @@ enum FeatureVisibilitySupport {
         case .shelf: return [.shelf]
         case .media: return [.mediaTools]
         case .quickTools: return [.quickLauncher, .quickToggles, .quitApps, .micMute,
-                                  .cameraPreview, .wallpaper, .scratchpad, .cleaningMode]
+                                  .cameraPreview, .wallpaper, .scratchpad, .cleaningMode, .screenOff, .emojiPicker,
+                                  .teleprompter, .terminal, .trackpadToggle, .trackpadFlip, .audioDownload]
         case .urlCleaner: return [.urlCleaner]
         case .cleaner: return [.cleaner]
         case .homebrew: return [.homebrew]
@@ -482,13 +499,16 @@ enum FeatureVisibilitySupport {
         case .uninstaller: return [.uninstaller]
         case .killProcess: return [.killProcess]
         case .portManager: return [.portManager]
+        case .boothMic: return [.boothMic]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .textSnippets: return [.textSnippets]
-        case .screenshot: return [.screenshot, .screenRecorder, .screenOCR, .colorPicker]
+        case .screenshot: return [.capture, .screenRecorder, .colorPicker]
         case .notch: return [.notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories, .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch, .notchMascot]
         case .notchMascot: return [.notchMascot]
         case .radialMenu: return [.radialMenu]
+        case .appRing: return [.appRing]
+        case .altTab: return [.altTab]
         case .commandBar: return [.commandBar]
         case .general, .features, .shortcuts, .advanced, .about, .releaseNotes, .support:
             return []

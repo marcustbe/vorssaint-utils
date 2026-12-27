@@ -254,20 +254,20 @@ enum AppManagementFeatureTests {
                 && !WhatsAppDownloadSupport.missedAutomaticCheck(
                     now: scheduleDate(20, 12, 0), lastRun: nil, calendar: utcCalendar),
                "missed WhatsApp checks recover after nine without a first-enable surprise")
+        let ramp = ExtraBrightnessSupport.GammaTable(red: [0, 0.5, 1], green: [0, 0.4, 0.9],
+                                                     blue: [0, 0.3, 0.8])
+        let boosted = ramp.scaled(by: 1.5)
+        suite.expect(boosted.red == [0, 0.75, 1.5] && abs(boosted.blue[2] - 1.2) < 0.0001
+                     && boosted.green[0] == 0,
+               "the gamma boost scales every channel past 1.0 and keeps black at zero")
+        suite.expect(boosted.matches(ramp.scaled(by: 1.5001)) && !boosted.matches(ramp),
+               "the boosted table is recognised, the plain one is not")
+        var replaced = boosted
+        replaced.blue[1] = 0.3
+        suite.expect(!boosted.matches(replaced),
+               "a table changed in any channel or entry reads as replaced")
         let panel500 = ExtraBrightnessSupport.panelReference(model: "MacBookPro18,1")
         let panel600 = ExtraBrightnessSupport.panelReference(model: "Mac16,7")
-        func captureWindow(_ owner: String, _ layer: Int) -> Bool {
-            ExtraBrightnessSupport.isNativeCaptureWindow(owner, layer)
-        }
-        suite.expect(captureWindow("screencapture", 1498)
-                && captureWindow("screencaptureui", 1498)
-                && !captureWindow("Screenshot", 1498)
-                && !captureWindow("Vorssaint", 1498),
-               "capture window candidates belong to a native capture process")
-        suite.expect(!captureWindow("screencapture", 0)
-                && !captureWindow("screencaptureui", 25)
-                && !captureWindow("Screenshot", 1499),
-               "ordinary capture windows are outside the picker layer")
         suite.expect(panel500.referenceEDR == 3.2 && panel500.bonus == 0.58,
                "the 2021/2023 500 nit panels take the stronger curve")
         suite.expect(panel600.referenceEDR == 2.66 && panel600.bonus == 0.48,
@@ -382,28 +382,6 @@ enum AppManagementFeatureTests {
         suite.expect(!ExtraBrightnessSupport.canReuseSpaceWindows(
                    sameDisplay: false, inOwnSpace: true, overlayOnActiveSpace: false, triggerOnActiveSpace: false),
                "a different display still rebuilds the overlay in its own Space")
-        for ebScreen in [CGRect(x: 0, y: 0, width: 1512, height: 982),
-                         CGRect(x: 0, y: 0, width: 1728, height: 1117),
-                         CGRect(x: -1800, y: 140, width: 1800, height: 1169)] {
-            let ebFrames = ExtraBrightnessSupport.overlayFrames(for: ebScreen)
-            let ebArea = ebFrames.reduce(CGFloat(0)) { $0 + $1.width * $1.height }
-            let ebOverlap = ebFrames.indices.contains { first in
-                ebFrames.indices.contains { second in
-                    first < second && !ebFrames[first].intersection(ebFrames[second]).isEmpty
-                }
-            }
-            suite.expect(ebFrames.reduce(CGRect.null) { $0.union($1) } == ebScreen
-                   && ebArea == ebScreen.width * ebScreen.height && !ebOverlap
-                   && ebFrames.allSatisfy { $0 == $0.integral },
-                   "the extra brightness overlay windows tile \(ebScreen) on whole points")
-            // AppKit reports a window above the main menu whose frame contains
-            // the screen's safe area (the screen below the camera housing) as a
-            // full screen window. A generous 64 pt housing covers every notch.
-            let ebSafeArea = CGRect(x: ebScreen.minX, y: ebScreen.minY,
-                                    width: ebScreen.width, height: ebScreen.height - 64)
-            suite.expect(!ebFrames.contains { $0.contains(ebSafeArea) },
-                   "no extra brightness overlay window reads as a full screen window on \(ebScreen)")
-        }
         var ebFactor = 1.48
         var ebLow = 0
         for ebEngaged in [true, false, false, false, true, true] {

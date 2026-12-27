@@ -979,19 +979,25 @@ enum NotchActivityTests {
             PeripheralBatteryDevice(id: id, name: name, percent: percent, kind: .keyboard)
         }
         var battery = NotchAccessoryBatteryState()
-        suite.expect(battery.consume([device(19)]).isEmpty, "enabling accessory alerts establishes a silent baseline even when already low")
-        suite.expect(battery.consume([device(18)]).isEmpty && battery.consume([]).isEmpty,
+        suite.expect(battery.consume([device(9)]).isEmpty, "enabling accessory alerts establishes a silent baseline even when already low")
+        suite.expect(battery.consume([device(8)]).isEmpty && battery.consume([]).isEmpty,
                "the same low episode and missing readings do not create another warning")
-        suite.expect(battery.consume([device(25)]).isEmpty, "a measured recharge rearms the low battery warning")
-        suite.expect(battery.consume([device(20)]).count == 1, "dropping to 20 percent warns once")
-        suite.expect(battery.consume([device(21)]).isEmpty && battery.consume([device(20)]).isEmpty,
+        suite.expect(battery.consume([device(15)]).isEmpty, "a measured recharge rearms the low battery warning")
+        suite.expect(battery.consume([device(20)]).isEmpty, "20 percent is no longer a warning step")
+        suite.expect(battery.consume([device(10)]).count == 1, "dropping to 10 percent warns once")
+        suite.expect(battery.consume([device(11)]).isEmpty && battery.consume([device(10)]).isEmpty,
                "threshold noise cannot repeatedly alert")
-        suite.expect(battery.consume([device(18, id: "Bluetooth:1")]).isEmpty,
+        suite.expect(battery.consume([device(8, id: "Bluetooth:1")]).isEmpty,
                "switching telemetry sources for the same accessory preserves its low episode")
-        suite.expect(battery.consume([device(101)]).isEmpty && battery.consume([device(20)]).isEmpty,
+        suite.expect(battery.consume([device(101)]).isEmpty && battery.consume([device(10)]).isEmpty,
                "invalid telemetry cannot masquerade as a recharge")
+        suite.expect(battery.consume([device(1)]).count == 1, "dropping to 1 percent warns a second time")
+        suite.expect(battery.consume([device(0)]).isEmpty && battery.consume([device(4)]).isEmpty
+               && battery.consume([device(1)]).isEmpty, "the 1 percent step only rearms 5 points above it")
         _ = battery.consume([device(30)])
-        suite.expect(battery.consume([device(10)]).count == 1, "a new discharge after actual recharge can warn again")
+        suite.expect(battery.consume([device(1)]).count == 1, "falling past both steps at once warns once")
+        _ = battery.consume([device(30)])
+        suite.expect(battery.consume([device(5)]).count == 1, "a new discharge after actual recharge can warn again")
         for major in [UInt32(0x01), 0x02, 0x03] {
             suite.expect(!NotchAccessorySupport.announcesConnection(majorClass: major),
                          "a phone, tablet, computer or access point linking up on its own is not announced (\(major))")

@@ -89,13 +89,13 @@ enum PanelSectionID: String, CaseIterable, Identifiable, Hashable {
         case .fanControl: return [.fanControl]
         case .utilities: return [.quickLauncher, .cleaner, .homebrew, .appUpdates, .mediaTools,
                                  .clipboardHistory,
-                                 .windowLayout, .uninstaller, .urlCleaner, .cleaningMode, .screenOCR,
-                                 .colorPicker, .screenshot, .screenRecorder,
-                                 .cameraPreview, .scratchpad, .commandBar, .portManager]
+                                 .windowLayout, .uninstaller, .urlCleaner, .cleaningMode, .screenOff, .capture,
+                                 .colorPicker, .screenRecorder,
+                                 .cameraPreview, .scratchpad, .commandBar, .portManager, .audioDownload]
         case .controls: return [.scrollInverter, .smoothScroll, .linearScroll, .focusFollowsMouse, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .switcher,
                                 .finderCutPaste, .autoQuit,
                                 .shelf, .windowMaximizer, .dockPreview, .keyboardDebounce, .dockClick, .spacesOrder,
-                                .middleClick, .textSnippets, .superKey, .radialMenu, .mouseClickDebounce, .notch]
+                                .middleClick, .textSnippets, .superKey, .radialMenu, .mouseClickDebounce, .notch, .trackpadFlip]
         case .toggles: return [.quickToggles, .micMute, .quitApps]
         case .wallpaper: return [.wallpaper]
         }
@@ -238,8 +238,10 @@ struct PanelSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            header
+        VStack(alignment: .leading, spacing: 6) {
+            // One height for every page, with or without buttons and while
+            // editing, so the title and first card never move between tabs.
+            header.frame(height: 24)
 
             if !collapsible || !collapsed {
                 content(isEditing)
@@ -286,28 +288,26 @@ struct PanelSection<Content: View>: View {
     }
 
     private var editButton: some View {
-        Button(action: toggleEditing) {
+        Group {
             if isEditing {
-                Label("OK", systemImage: "checkmark")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .labelStyle(.titleAndIcon)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                // The system's own prominent button, as macOS ends an edit mode.
+                Button(FeatureStrings.screenshot(l10n.language).done, action: toggleEditing)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .fontWeight(.semibold)
             } else {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 22, height: 18)
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Button(action: toggleEditing) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 18)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(l10n.s.menuEdit)
             }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(isEditing ? Color.white : Color.secondary)
-        .background(
-            RoundedRectangle(cornerRadius: isEditing ? 8 : 6, style: .continuous)
-                .fill(isEditing ? Color.accentColor : Color.clear)
-        )
-        .help(isEditing ? l10n.s.uninstallerDoneTitle : l10n.s.menuEdit)
     }
 
     private func resetButton(_ action: @escaping () -> Void) -> some View {
@@ -317,14 +317,10 @@ struct PanelSection<Content: View>: View {
             Image(systemName: "arrow.counterclockwise")
                 .font(.system(size: 10.5, weight: .semibold))
                 .frame(width: 22, height: 22)
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Circle().glassFill(.control))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.07))
-        )
+        .buttonStyle(PanelHoverButtonStyle(cornerRadius: 11))
+        .foregroundStyle(.primary)
         .help(l10n.s.mixerOutputDefault)
     }
 
@@ -428,13 +424,13 @@ struct PanelInlineHideButton: View {
         Button {
             isVisible.toggle()
         } label: {
-            Image(systemName: isVisible ? "eye.slash.fill" : "eye.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(isVisible ? Color.secondary : Color.accentColor)
+            Image(systemName: isVisible ? "eye" : "eye.slash")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isVisible ? Color.primary : Color.secondary)
                 .frame(width: 24, height: 22)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill((isVisible ? Color.primary : Color.accentColor).opacity(0.10))
+                        .glassFill(isVisible ? .control : .well)
                 )
         }
         .buttonStyle(.plain)
@@ -447,14 +443,14 @@ struct PanelHiddenBadge: View {
     @ObservedObject private var l10n = L10n.shared
 
     var body: some View {
-        Label(l10n.s.panelHiddenItem, systemImage: "eye.slash.fill")
+        Text(l10n.s.panelHiddenItem)
             .font(.system(size: 9.5, weight: .bold))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(
                 Capsule()
-                    .fill(Color.primary.opacity(0.08))
+                    .glassFill(.primary(0.08))
             )
     }
 }
@@ -482,7 +478,7 @@ struct PanelHiddenItemRow: View {
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
+                .glassFill(.primary(0.035))
         )
     }
 }

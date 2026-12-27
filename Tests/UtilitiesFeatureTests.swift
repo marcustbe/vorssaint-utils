@@ -990,7 +990,7 @@ enum UtilitiesFeatureTests {
         ]).isEmpty,
                "unknown quick-toggle slices cannot leave a dead action on the wheel")
         suite.expect(RadialMenuTool.allCases.allSatisfy { !$0.symbolName.isEmpty }
-                && RadialMenuTool.screenshot.feature == .screenshot
+                && RadialMenuTool.screenshot.feature == .capture
                 && RadialMenuTool.screenRecorder.feature == .screenRecorder
                 && RadialMenuTool.clipboardHistory.feature == .clipboardHistory
                 && RadialMenuTool.scratchpad.feature == .scratchpad
@@ -1617,8 +1617,7 @@ enum UtilitiesFeatureTests {
                "disk eject exclusions travel in backups")
 
         // MARK: A sleeping clock
-        for shareService in ["Sources/Vorssaint/Services/QuickTools/ScreenshotShareService.swift",
-                             "Sources/Vorssaint/Services/Recorder/RecordingShareService.swift"] {
+        for shareService in ["Sources/Vorssaint/Services/Recorder/RecordingShareService.swift"] {
             let shareCode = ((try? String(contentsOfFile: shareService, encoding: .utf8)) ?? "")
                 .components(separatedBy: "\n")
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }

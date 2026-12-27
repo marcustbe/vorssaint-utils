@@ -159,6 +159,27 @@ enum ShortcutClearingTests {
         func reloadSnippets() { reloads += 1 }
         func refreshPanelLayout() {}
     }
+    /// Moving a combination between owners writes the shared preferences, so
+    /// here a combination another role holds is always one that stays put.
+    struct ShortcutHandOver {
+        enum Owner { case role(GlobalShortcutRole) }
+        enum Outcome { case free, handOver(ShortcutHandOver), blocked(String) }
+        let notice = ""
+        func apply() {}
+        static func plan(for shortcut: GlobalShortcut, recordingFor recorder: Owner,
+                         previous: GlobalShortcut?, previousIsTakenOver: Bool,
+                         includeInactiveRoles: Bool) -> Outcome {
+            guard case .role(let role) = recorder,
+                  let holder = GlobalShortcutRole.conflict(
+                    for: shortcut, excluding: role,
+                    isOn: { UserDefaults.standard.bool(forKey: $0) },
+                    isAvailable: { $0.isAvailable(in: UserDefaults.standard) },
+                    includeInactive: includeInactiveRoles, radialMenuShortcuts: { [] },
+                    storedValue: { UserDefaults.standard.string(forKey: $0) })
+            else { return .free }
+            return .blocked(holder.title(Strings.enUS))
+        }
+    }
     class RowState {
         struct English { let s = Strings.enUS }
         let l10n = English()
@@ -166,7 +187,10 @@ enum ShortcutClearingTests {
         var includeInactiveConflicts = true
         var additionalConflict: (GlobalShortcut) -> String? = { _ in nil }
         var errorText: String?
+        var noticeText: String?
         var pendingTakeOver: GlobalShortcut?
+        var pendingHandOver: ShortcutHandOver?
+        var shortcut: GlobalShortcut { GlobalShortcut(storageValue: rawValue) ?? role.defaultShortcut }
         var changes = 0
         var rawValue: String {
             get { UserDefaults.standard.string(forKey: role.storageKey) ?? role.defaultShortcut.storageValue }
@@ -362,7 +386,7 @@ enum ShortcutClearingTests {
             recorder.captureAction = row.save
             var invalidCaptures = 0
             recorder.invalidAction = { invalidCaptures += 1 }
-            for key in [kVK_Delete, kVK_ForwardDelete] {
+            for key in [kVK_Delete, kVK_ForwardDelete, kVK_Escape] {
                 row.reset()
                 let holders = [ShelfService.shared, ClipboardHistoryService.shared,
                                SoundOutputSwitcher.shared, WindowLayoutService.shared]
@@ -403,7 +427,9 @@ enum ShortcutClearingTests {
             for (name, cancel) in exits {
                 let field = RecorderButton()
                 var capturesAfterExit = 0
-                field.clearAction = { capturesAfterExit += 1 }
+                // Escape clears on a row that allows it, tested above. It only
+                // stops listening on a row that always keeps a shortcut.
+                if name != "escape" { field.clearAction = { capturesAfterExit += 1 } }
                 field.captureAction = { _ in capturesAfterExit += 1 }
                 field.beginRecording()
                 let delayedDelivery = ShortcutRecordingTap.handler
@@ -434,37 +460,6 @@ enum ShortcutClearingTests {
             for key in role.requiredEnableKeys { defaults.set(true, forKey: key) }
             row.reset()
         }
-        let emojiKey = DefaultsKey.commandBarEmojiShortcut
-        let original = GlobalShortcut.commandBarEmojiDefault
-        let changed = GlobalShortcut(keyCode: Int64(kVK_ANSI_3), modifiers: [.command, .shift])
-        SymbolicHotKeys.shortcuts = [50: original, 28: changed]
-        SymbolicHotKeys.enabled = [50: true, 28: true]
-        defaults.set(original.storageValue, forKey: emojiKey)
-        SystemShortcutTakeover.setTakeOver(emojiKey, true, shortcut: original)
-        let gridHotkey = QuickToolHotkey(id: 11)
-        gridHotkey.sync(enabled: true, shortcut: original, storageKey: emojiKey)
-        suite.expect(SystemShortcutTakeover.isTakenOver(emojiKey, for: original) && SymbolicHotKeys.enabled[50] == false,
-                     "the emoji shortcut claims the exact combination that was accepted")
-        gridHotkey.unregister()
-        Backup.apply(settings: [emojiKey: changed.storageValue], replacingMissing: false, in: defaults)
-        suite.expect(assigned(.commandBarEmoji) == changed
-                     && !SystemShortcutTakeover.isTakenOver(emojiKey, for: changed)
-                     && SymbolicHotKeys.enabled[50] == true,
-                     "a declarative change cannot transfer an agreement to another system shortcut")
-        // Even if a registration was possible before macOS began using this
-        // combination, reconciling its claim must not suppress the new system key.
-        gridHotkey.sync(enabled: true, shortcut: changed, storageKey: emojiKey)
-        SystemShortcutTakeover.reconcile()
-        suite.expect(SymbolicHotKeys.enabled[28] == true,
-                     "a live claim without matching consent leaves the system key alone")
-        SystemShortcutTakeover.setTakeOver(emojiKey, true, shortcut: changed)
-        suite.expect(SymbolicHotKeys.enabled[28] == false && !SystemShortcutTakeover.isTakenOver(emojiKey, for: original),
-                     "accepting the replacement applies only the new agreement")
-        SystemShortcutTakeover.setTakeOver(emojiKey, false)
-        gridHotkey.unregister()
-        suite.expect(SymbolicHotKeys.enabled[28] == true && !SystemShortcutTakeover.isTakenOver(emojiKey, for: changed),
-                     "clearing emoji takeover restores the key and removes the approval")
-
         let unsupported = Row(.shelf)
         let previous = unsupported.rawValue
         unsupported.clear()

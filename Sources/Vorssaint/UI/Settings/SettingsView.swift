@@ -63,11 +63,13 @@ struct SettingsView: View {
     @State private var searchState: SettingsSearchState?
     @State private var activeSearchIndex: Int?
     @State private var directoryCache = SettingsDirectoryCache()
-    @State private var collapsedSectionIDs: Set<Int> = []
     @State private var navigationFromSidebar = false
     /// The row just picked in the sidebar, until the router has taken it.
     @State private var sidebarPick: SettingsSidebarItem.ID?
     @State private var columnVisibility = NavigationSplitViewVisibility.all
+    /// The Dynamic Island's toolbar Uninstall asks, as its hub row does,
+    /// whether the extensions that only work inside it leave too.
+    @State private var confirmingIslandUninstall = false
     @FocusState private var sidebarSearchFocused: Bool
 
     private struct SearchResultsSnapshot: Equatable {
@@ -152,6 +154,22 @@ struct SettingsView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar(searchResults: searchResults)
                 .navigationSplitViewColumnWidth(min: 198, ideal: 210, max: 240)
+                .toolbar {
+                    // SwiftUI adds its sidebar button only to windows it creates,
+                    // and this one is AppKit's. Without it, a sidebar dragged shut
+                    // could only be dragged back from a one-point strip at the
+                    // window's edge, and a full-screen window could only peek at it.
+                    // The sidebar's own toolbar puts it beside the window buttons.
+                    ToolbarItem(placement: .automatic) {
+                        let strings = SettingsNavigationStrings.localized(l10n.language)
+                        let title = sidebarShown ? strings.hideSidebar : strings.showSidebar
+                        Button(action: toggleSidebar) {
+                            Label(title, systemImage: "sidebar.left")
+                        }
+                        .keyboardShortcut("s", modifiers: [.control, .command])
+                        .help(title)
+                    }
+                }
         } detail: {
             // NavigationSplitView's detail slot sometimes queries its content
             // for an unconstrained ideal size (settling the divider, or on a
@@ -170,43 +188,73 @@ struct SettingsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
-            // SwiftUI adds its sidebar button only to windows it creates, and
-            // this one is AppKit's. Without it, a sidebar dragged shut could
-            // only be dragged back from a one-point strip at the window's
-            // edge, and a full-screen window could only peek at it.
+            // One item with buttons of its own size, so the arrows sit close
+            // together: the toolbar pads every system-styled button.
             ToolbarItem(placement: .navigation) {
                 let strings = SettingsNavigationStrings.localized(l10n.language)
-                let title = sidebarShown ? strings.hideSidebar : strings.showSidebar
-                Button(action: toggleSidebar) {
-                    Label(title, systemImage: "sidebar.left")
-                }
-                .keyboardShortcut("s", modifiers: [.control, .command])
-                .help(title)
-            }
-            ToolbarItemGroup(placement: .navigation) {
-                let strings = SettingsNavigationStrings.localized(l10n.language)
-                Button {
-                    router.goBack(isPageVisible: isPageVisible)
-                } label: {
-                    Label(strings.back, systemImage: "chevron.backward")
-                }
-                .disabled(!router.canGoBack(isPageVisible: isPageVisible))
-                .help(strings.back)
+                let canGoBack = router.canGoBack(isPageVisible: isPageVisible)
+                let canGoForward = router.canGoForward(isPageVisible: isPageVisible)
+                HStack(spacing: 0) {
+                    Button {
+                        router.goBack(isPageVisible: isPageVisible)
+                    } label: {
+                        Label(strings.back, systemImage: "chevron.backward")
+                            .frame(width: 26, height: 26)
+                    }
+                    .opacity(canGoBack ? 1 : 0.35)
+                    .disabled(!canGoBack)
+                    .help(strings.back)
 
-                Button {
-                    router.goForward(isPageVisible: isPageVisible)
-                } label: {
-                    Label(strings.forward, systemImage: "chevron.forward")
+                    Button {
+                        router.goForward(isPageVisible: isPageVisible)
+                    } label: {
+                        Label(strings.forward, systemImage: "chevron.forward")
+                            .frame(width: 26, height: 26)
+                    }
+                    .opacity(canGoForward ? 1 : 0.35)
+                    .disabled(!canGoForward)
+                    .help(strings.forward)
                 }
-                .disabled(!router.canGoForward(isPageVisible: isPageVisible))
-                .help(strings.forward)
+                .labelStyle(.iconOnly)
+                .buttonStyle(PanelHoverButtonStyle(cornerRadius: 13))
             }
+            // Each tool's own page can uninstall it, so nobody has to find
+            // it in the Features hub first.
+            ToolbarItem(placement: .primaryAction) {
+                if let feature = pageFeature {
+                    let hub = FeatureStrings.hub(l10n.language)
+                    let title = "\(hub.uninstallButton) \(feature.hubTitle(l10n.s, hub: hub))"
+                    Button {
+                        if installedIslandExtensions(for: feature).isEmpty {
+                            uninstall(feature)
+                        } else {
+                            confirmingIslandUninstall = true
+                        }
+                    } label: {
+                        Text(hub.uninstallButton)
+                    }
+                    .help("\(title). \(hub.footerNote)")
+                    .accessibilityLabel(title)
+                }
+            }
+        }
+        .alert(FeatureStrings.hub(l10n.language).notchUninstallTitle,
+               isPresented: $confirmingIslandUninstall) {
+            let hub = FeatureStrings.hub(l10n.language)
+            Button(hub.notchUninstallWithExtensions) {
+                uninstall(.notch, alongside: installedIslandExtensions(for: .notch))
+            }
+            Button(hub.notchUninstallKeepExtensions) { uninstall(.notch) }
+            Button(hub.presetConfirmCancel, role: .cancel) {}
+        } message: {
+            let hub = FeatureStrings.hub(l10n.language)
+            Text(String(format: hub.notchUninstallMessageFormat,
+                        installedIslandExtensions(for: .notch)
+                            .map { $0.hubTitle(l10n.s, hub: hub) }
+                            .joined(separator: ", ")))
         }
         .frame(minWidth: 772, maxWidth: .infinity, minHeight: 528, maxHeight: .infinity)
-        .onAppear {
-            ensureVisiblePage()
-            expandSelectedSection()
-        }
+        .onAppear { ensureVisiblePage() }
         .onChange(of: features.revision) { _, _ in ensureVisiblePage() }
         .onChange(of: hasSearchQuery) { _, searching in
             searchState = searching ? .current : nil
@@ -226,26 +274,28 @@ struct SettingsView: View {
         }
     }
 
-    /// macOS 27 backs the pinned sidebar search field with a hard top scroll
-    /// edge, so rows fade out cleanly under it. On macOS 26 that effect does
-    /// not render inside split-view sidebars and the pinned field has no
-    /// backing of its own, so rows slid legibly across the placeholder
-    /// (issues #183, #254); there the field lives on a fixed header above the
-    /// list, where rows can never reach it. Earlier systems keep the classic
+    /// The field lives on a fixed header above the list, where rows can never
+    /// reach it. The pinned system field let rows slide legibly across its
+    /// placeholder on macOS 26 (issues #183, #254), and on macOS 27 it sits
+    /// low and draws a line under itself. Earlier systems keep the classic
     /// opaque sidebar chrome.
     @ViewBuilder
     private func sidebar(searchResults: SearchResultsSnapshot) -> some View {
 #if compiler(>=6.2)
-        if #available(macOS 27, *) {
-            sidebarList(searchResults: searchResults)
-                .searchable(text: $searchQuery,
-                            placement: .sidebar,
-                            prompt: l10n.s.settingsSearchPlaceholder)
-                .scrollEdgeEffectStyle(.hard, for: .top)
-        } else if #available(macOS 26, *) {
+        if #available(macOS 26, *) {
             VStack(spacing: 0) {
                 SidebarSearchField(query: $searchQuery, isFocused: $sidebarSearchFocused)
                 sidebarList(searchResults: searchResults)
+                    // Rows fade out under the field instead of being cut. At
+                    // rest the first heading sits just below the fade.
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 20)
+                            Color.black
+                        }
+                        .ignoresSafeArea()
+                    }
             }
         } else {
             sidebarList(searchResults: searchResults)
@@ -305,7 +355,6 @@ struct SettingsView: View {
                 // pages clamp to where a fresh list starts, and a top anchor
                 // would leave the list's inset hidden.
                 guard !searching else { return }
-                expandSelectedSection()
                 DispatchQueue.main.async { scrollSidebarToSelection(proxy) }
             }
             .onChange(of: router.requestID) { _, _ in
@@ -314,7 +363,6 @@ struct SettingsView: View {
                 let fromSidebar = navigationFromSidebar
                 navigationFromSidebar = false
                 guard !fromSidebar else { return }
-                expandSelectedSection()
                 DispatchQueue.main.async { scrollSidebarToSelection(proxy) }
             }
             .background {
@@ -337,14 +385,6 @@ struct SettingsView: View {
         proxy.scrollTo(selected, anchor: .center)
     }
 
-    private func expandSelectedSection() {
-        guard let selected = selectedSidebarItem,
-              let section = sidebarSections.first(where: { section in
-                  section.items.contains(where: { $0.id == selected })
-              }) else { return }
-        collapsedSectionIDs.remove(section.id)
-    }
-
     @ViewBuilder
     private var normalSidebarRows: some View {
         let sections = sidebarSections
@@ -352,37 +392,22 @@ struct SettingsView: View {
         let selectedID = SettingsSidebarSupport.selection(for: router.destination, in: items,
                                                           preferredID: router.sidebarFeature.map { .feature($0) })
         ForEach(sections) { section in
+            // Plain headings: every group stays open, so nothing hides a tool.
             Section {
-                if !collapsedSectionIDs.contains(section.id) {
-                    ForEach(section.items) { item in
-                        HStack(spacing: 9) {
-                            Image(systemName: item.icon)
-                                .foregroundStyle(selectedID == item.id
-                                    ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
-                                .frame(width: 18)
-                            Text(item.title)
-                        }
-                        .tag(item.id)
-                        .id(item.id)
-                        .help(item.title)
+                ForEach(section.items) { item in
+                    HStack(spacing: 9) {
+                        Image(systemName: item.icon)
+                            .foregroundStyle(selectedID == item.id
+                                ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                            .frame(width: 18)
+                        Text(item.title)
                     }
+                    .tag(item.id)
+                    .id(item.id)
+                    .help(item.title)
                 }
             } header: {
-                Button {
-                    if !collapsedSectionIDs.insert(section.id).inserted {
-                        collapsedSectionIDs.remove(section.id)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: collapsedSectionIDs.contains(section.id)
-                            ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 12)
-                        Text(section.title)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Text(section.title)
             }
         }
     }
@@ -570,6 +595,35 @@ struct SettingsView: View {
         }
     }
 
+    /// The tool the open page belongs to: the tool row picked in the
+    /// sidebar, or the page's own tool. Nil on pages that are not one tool's
+    /// (General, Features, Monitor and the like).
+    private var pageFeature: AppFeature? {
+        switch selectedSidebarItem {
+        case .feature(let feature)?:
+            return feature.isAvailable ? feature : nil
+        case .page(let page)? where page != .features:
+            let owners = AppFeature.allCases.filter {
+                $0.isAvailable && $0.settingsDestination == FeatureSettingsDestination(page)
+            }
+            if owners.count == 1 { return owners[0] }
+            return owners.contains(.notch) ? .notch : nil
+        default:
+            return nil
+        }
+    }
+
+    private func installedIslandExtensions(for feature: AppFeature) -> [AppFeature] {
+        feature == .notch ? AppFeature.dynamicIslandExtensions.filter(\.isAvailable) : []
+    }
+
+    /// Uninstalls like the hub's row does, then shows that row in the hub,
+    /// where Install brings it straight back.
+    private func uninstall(_ feature: AppFeature, alongside companions: [AppFeature] = []) {
+        FeatureRuntime.shared.setAvailable([feature] + companions, false)
+        router.request(FeatureSettingsDestination(.features), targetFeature: feature)
+    }
+
     private func isPageVisible(_ page: SettingsPage) -> Bool {
         FeatureVisibilitySupport.isPageVisible(page, isAvailable: { $0.isAvailable })
     }
@@ -591,6 +645,8 @@ struct SettingsView: View {
         case .notch: NotchSettings()
         case .notchMascot: NotchMascotSettings()
         case .radialMenu: RadialMenuSettings()
+        case .appRing: AppRingSettings()
+        case .altTab: AltTabSettings()
         case .commandBar: CommandBarSettings()
         case .energy: EnergySettings(focus: router.destination.sectionAnchor)
         case .monitor: MonitorSettings()
@@ -605,14 +661,15 @@ struct SettingsView: View {
         case .uninstaller: UninstallerView()
         case .killProcess: KillProcessView()
         case .portManager: PortManagerView()
+        case .boothMic: BoothSettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()
         case .appUpdates: AppUpdatesSettings()
         case .media: MediaSettings(host: mediaHost)
         case .clipboard: ClipboardSettings()
-        case .quickTools: QuickToolsSettings()
-        case .screenshot: ScreenCaptureSettings()
+        case .quickTools: QuickToolsSettings(focus: router.destination.sectionAnchor)
+        case .screenshot: ScreenCaptureSettings(focus: router.destination.sectionAnchor)
         case .windowLayout: WindowLayoutSettings()
         case .shelf: ShelfSettings()
         case .shortcuts: ShortcutsSettings()
@@ -741,8 +798,6 @@ struct AboutSettings: View {
             Section {
                 aboutContent
             }
-
-            UpdatesView()
         }
         .formStyle(.grouped)
     }
@@ -1237,7 +1292,7 @@ extension View {
     }
 }
 
-/// Search field for the macOS 26 sidebar, styled after the system pill.
+/// Search field for the sidebar on macOS 26 and later, styled after the system pill.
 /// It sits on a fixed header outside the List, so scrolling rows can never
 /// cross it (issues #183, #254). Esc and the clear button empty the query,
 /// matching the system field.
@@ -1265,11 +1320,12 @@ private struct SidebarSearchField: View {
                 .accessibilityLabel(l10n.s.urlCleanerClearButton)
             }
         }
-        .padding(.vertical, 5)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 10)
+        .frame(height: 32)
         .background(.quaternary.opacity(0.5), in: Capsule())
         .padding(.horizontal, 10)
-        .padding(.top, 8)
+        // Clear of the sidebar button above it.
+        .padding(.top, 4)
         .padding(.bottom, 4)
     }
 }

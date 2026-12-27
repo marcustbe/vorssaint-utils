@@ -54,7 +54,7 @@ struct AudioPriorityDisclosure: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     outputPrioritySubsection
-                    Divider()
+                    GlassDivider()
                     inputPrioritySubsection
                 }
                 .padding(.leading, showsHeader ? 19 : 0)
@@ -70,6 +70,11 @@ struct AudioPriorityDisclosure: View {
                            systemImage: "speaker.wave.2.fill",
                            enabled: outputPriorityEnabledBinding,
                            help: l10n.s.audioPriorityOutputEnable)
+                .contextMenu {
+                    AddBackMenu(removedUIDs: priority.removedOutputUIDs,
+                                displayName: priority.displayName,
+                                onAddBack: priority.addBackOutput)
+                }
             PriorityDeviceList(
                 priorityUIDs: priority.outputPriorityUIDs,
                 isAvailable: priority.isOutputAvailable,
@@ -77,7 +82,9 @@ struct AudioPriorityDisclosure: View {
                 currentUID: mixer.currentOutputDeviceUID,
                 emptyText: l10n.s.mixerSystemOutputNoDevices,
                 onMove: { priority.setOutputPriorityUIDs($0) },
-                onRemove: { priority.removeOutputPriorityUID($0) })
+                removedUIDs: priority.removedOutputUIDs,
+                onRemove: priority.removeOutput,
+                onAddBack: priority.addBackOutput)
         }
     }
 
@@ -97,6 +104,7 @@ struct AudioPriorityDisclosure: View {
                 .help(help)
                 .accessibilityLabel(help)
         }
+        .contentShape(Rectangle())
     }
 
     // MARK: - Input priority
@@ -107,6 +115,11 @@ struct AudioPriorityDisclosure: View {
                            systemImage: "mic.fill",
                            enabled: inputPriorityEnabledBinding,
                            help: l10n.s.audioPriorityInputEnable)
+                .contextMenu {
+                    AddBackMenu(removedUIDs: priority.removedInputUIDs,
+                                displayName: priority.displayName,
+                                onAddBack: priority.addBackInput)
+                }
             PriorityDeviceList(
                 priorityUIDs: priority.inputPriorityUIDs,
                 isAvailable: priority.isInputAvailable,
@@ -114,7 +127,9 @@ struct AudioPriorityDisclosure: View {
                 currentUID: inputManager.currentInputDeviceUID,
                 emptyText: l10n.s.mixerInputNoDevices,
                 onMove: { priority.setInputPriorityUIDs($0) },
-                onRemove: { priority.removeInputPriorityUID($0) })
+                removedUIDs: priority.removedInputUIDs,
+                onRemove: priority.removeInput,
+                onAddBack: priority.addBackInput)
         }
     }
 
@@ -135,6 +150,24 @@ struct AudioPriorityDisclosure: View {
     }
 }
 
+/// The removed devices, each one click from rejoining its list. Empty, so the
+/// menu does not open, while nothing is removed.
+private struct AddBackMenu: View {
+    let removedUIDs: [String]
+    let displayName: (String) -> String?
+    let onAddBack: (String) -> Void
+
+    var body: some View {
+        if !removedUIDs.isEmpty {
+            Menu(AudioPriorityStrings.addBack) {
+                ForEach(removedUIDs, id: \.self) { uid in
+                    Button(displayName(uid) ?? uid) { onAddBack(uid) }
+                }
+            }
+        }
+    }
+}
+
 /// A selected-device priority list. Disconnected entries remain in their
 /// stored position and use their last-known name, and only they show a remove
 /// button. The visible control is a drag handle, and VoiceOver gets matching
@@ -148,7 +181,9 @@ private struct PriorityDeviceList: View {
     /// A list is only empty while the Mac has no such device.
     let emptyText: String
     let onMove: ([String]) -> Void
+    let removedUIDs: [String]
     let onRemove: (String) -> Void
+    let onAddBack: (String) -> Void
 
     @State private var draggingUID: String?
 
@@ -228,13 +263,10 @@ private struct PriorityDeviceList: View {
         .font(.system(size: 9, weight: .semibold))
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
+        // Only the device in use is marked; the others sit on the card.
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isCurrent ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.035))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(isCurrent ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1)
+                .fill(isCurrent ? Color.accentColor.opacity(0.10) : Color.clear)
         )
         .contentShape(Rectangle())
         .opacity(draggingUID == uid ? 0.45 : 1)
@@ -253,16 +285,15 @@ private struct PriorityDeviceList: View {
                 .background(.regularMaterial,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
+        .contextMenu {
+            Button(AudioPriorityStrings.remove, role: .destructive) { onRemove(uid) }
+            AddBackMenu(removedUIDs: removedUIDs, displayName: displayName, onAddBack: onAddBack)
+        }
         .accessibilityAction(named: Text(l10n.s.audioPriorityMoveUp)) {
             move(uid, by: -1)
         }
         .accessibilityAction(named: Text(l10n.s.audioPriorityMoveDown)) {
             move(uid, by: 1)
-        }
-        .contextMenu {
-            if !available {
-                Button(l10n.s.audioPriorityRemove) { onRemove(uid) }
-            }
         }
         .onDrop(of: [UTType.text],
                 delegate: PriorityDeviceDropDelegate(

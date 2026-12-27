@@ -330,6 +330,7 @@ final class FeatureRuntime: ObservableObject {
             AudioPriorityService.shared.syncWithPreferences()
         },
         .micMute: { MicMuteService.shared.syncWithPreferences() },
+        .boothMic: { MainActor.assumeIsolated { BoothService.shared.syncWithPreferences() } },
         .quickToggles: { QuickTogglesService.shared.syncWithPreferences() },
         .quitApps: { QuickTogglesService.shared.syncWithPreferences() },
         .musicBlock: { MusicLaunchBlocker.shared.syncWithPreferences() },
@@ -344,15 +345,7 @@ final class FeatureRuntime: ObservableObject {
         .colorPicker: {
             ScreenCaptureService.shared.syncWithPreferences()
         },
-        .screenOCR: {
-            ScreenCaptureService.shared.syncWithPreferences()
-            ScreenTextService.shared.syncWithPreferences()
-        },
-        .screenshot: {
-            ScreenCaptureService.shared.syncWithPreferences()
-            ScreenshotService.shared.syncWithPreferences()
-            RecentCaptureService.shared.syncWithPreferences()
-        },
+        .capture: { CaptureService.shared.syncWithPreferences() },
         .screenRecorder: {
             ScreenCaptureService.shared.syncWithPreferences()
             ScreenRecorderService.shared.syncWithPreferences()
@@ -361,6 +354,15 @@ final class FeatureRuntime: ObservableObject {
         .cameraPreview: { CameraPreviewService.shared.syncWithPreferences() },
         .wallpaper: { WallpaperService.shared.syncWithPreferences() },
         .radialMenu: { RadialMenuService.shared.syncWithPreferences() },
+        .appRing: { AppRingService.shared.syncWithPreferences() },
+        .altTab: { AltTabService.shared.syncWithPreferences() },
+        .trackpadToggle: { TrackpadToggleService.shared.syncWithPreferences() },
+        .trackpadFlip: { TrackpadFlipService.shared.syncWithPreferences() },
+        .sideButtonScroll: { SideButtonScrollService.shared.syncWithPreferences() },
+        .audioDownload: { AudioDownloadService.shared.syncWithPreferences() },
+        .emojiPicker: { EmojiPickerService.shared.syncWithPreferences() },
+        .teleprompter: { TeleprompterService.shared.syncWithPreferences() },
+        .terminal: { TerminalService.shared.syncWithPreferences() },
         .notch: { NotchService.shared.syncWithPreferences() },
         .notchGestures: {
             if AppFeature.notch.isAvailable { NotchService.shared.syncWithPreferences() }

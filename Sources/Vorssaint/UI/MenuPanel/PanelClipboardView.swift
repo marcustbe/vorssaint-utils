@@ -97,7 +97,7 @@ struct PanelClipboardView: View {
             }
             HStack(spacing: 6) {
                 TextField(text.search, text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.panel)
                     .font(.system(size: 11))
                     .disabled(history.entries.isEmpty)
                 Button {
@@ -108,7 +108,7 @@ struct PanelClipboardView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 24, height: 22)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(text.clearRecent)
                 .disabled(history.recentEntries.isEmpty)
@@ -120,7 +120,7 @@ struct PanelClipboardView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 24, height: 22)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(text.shortcut)
             }
@@ -259,7 +259,7 @@ struct PanelClipboardView: View {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(text.moveUp)
                 .disabled(!canReorderEntries || !history.canMove(entry, .up))
@@ -269,7 +269,7 @@ struct PanelClipboardView: View {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(text.moveDown)
                 .disabled(!canReorderEntries || !history.canMove(entry, .down))
@@ -279,19 +279,9 @@ struct PanelClipboardView: View {
                     Image(systemName: entry.isPinned ? "pin.slash" : "pin")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(entry.isPinned ? text.unpin : text.pin)
-                if ClipboardHistoryImageSupport.canEdit(entry), AppFeature.screenshot.isAvailable {
-                    Button { history.editImage(entry) } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .help(text.edit)
-                    .accessibilityLabel(text.edit)
-                }
                 Button {
                     // A copied recent entry moves to the top, so the second
                     // click of a double click would copy whichever entry took
@@ -322,7 +312,7 @@ struct PanelClipboardView: View {
                     Image(systemName: "trash")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panelBordered)
                 .controlSize(.mini)
                 .help(text.delete)
                 Spacer()

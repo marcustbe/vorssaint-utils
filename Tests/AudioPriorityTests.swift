@@ -99,6 +99,14 @@ enum AudioPriorityTests {
             && !MixerRoutingSupport.shouldSwitchToDevice(
                 targetUID: "display", currentUID: "display"),
             "priority writes only when its target differs from the current device")
+        func reclaims(_ current: String?, _ target: String?, at now: TimeInterval) -> Bool {
+            MixerRoutingSupport.reclaimsInput(currentUID: current, targetUID: target, now: now, windowEnd: 105)
+        }
+        suite.expect(reclaims("airpods", "interface", at: 102),
+                     "AirPods that take the input again just after connecting give it back")
+        suite.expect(!reclaims("airpods", "interface", at: 105) && !reclaims("interface", "interface", at: 102)
+                     && !reclaims(nil, "interface", at: 102) && !reclaims("airpods", nil, at: 102),
+                     "later choices stay, and nothing is written without a better microphone")
 
         let input = MixerRoutingSupport.resolveInputDevice(
             preferredUID: "preferred",
@@ -138,11 +146,26 @@ enum AudioPriorityTests {
         let storedKeys: Set<String> = [
             DefaultsKey.audioPriorityOutputUIDs,
             DefaultsKey.audioPriorityInputUIDs,
+            DefaultsKey.audioPriorityRemovedOutputUIDs,
+            DefaultsKey.audioPriorityRemovedInputUIDs,
             DefaultsKey.audioPriorityDeviceNames,
         ]
         suite.expect(storedKeys.isDisjoint(with: SettingsBackupSupport.unregisteredPreferenceKeys)
             && SettingsBackupSupport.exportKeys().isSuperset(of: storedKeys),
             "registered priority preferences travel in settings backups once")
+        let connected = MixerRoutingSupport.removingPriorityDevice(
+            "display", from: ["speakers", "display", "dac"], removed: [], isAvailable: true)
+        suite.expect(connected.list == ["speakers", "dac"] && connected.removed == ["display"]
+            && MixerRoutingSupport.unrankedPriorityUIDs(
+                availableUIDs: ["speakers", "display", "new"],
+                in: connected.list, removed: connected.removed) == ["new"],
+            "a connected device taken out of the list stays out instead of rejoining as new")
+        let offline = MixerRoutingSupport.removingPriorityDevice(
+            "dac", from: connected.list, removed: connected.removed, isAvailable: false)
+        suite.expect(offline.list == ["speakers"] && offline.removed == ["display"]
+            && MixerRoutingSupport.unrankedPriorityUIDs(
+                availableUIDs: ["dac"], in: offline.list, removed: offline.removed) == ["dac"],
+            "a disconnected device taken out is forgotten and joins as new when it returns")
         suite.expect(Defaults.sanitizedAudioPriorityUIDs(["a", "b", "a", "\n"]) == ["a", "b"],
             "saved lists keep valid devices once and preserve their order")
     }

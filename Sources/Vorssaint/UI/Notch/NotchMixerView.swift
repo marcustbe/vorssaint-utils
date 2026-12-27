@@ -427,6 +427,7 @@ private struct NotchMixerOptions: View {
                             }] + input.inputDevices.map { device in
                                 NotchMenuItem(title: device.name, checked: device.uid == selectedMicrophoneUID) {
                                     if audioPriority.inputPriorityEnabled {
+                                        AudioPriorityService.shared.inputPickedByHand()
                                         input.setCurrentInputDeviceUID(device.uid)
                                     } else {
                                         input.setPreferredInputDeviceUID(device.uid)

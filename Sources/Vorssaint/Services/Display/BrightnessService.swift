@@ -173,6 +173,8 @@ final class BrightnessService: ObservableObject {
         didSet { if rebuildDebounce != nil { stateLock.withLock { speakerReads.removeAll() } } }
     }
     private var wakeObservers: [NSObjectProtocol] = []
+    /// Keeps `keyFocusPID` current while the service runs.
+    private var focusObserver: NSObjectProtocol?
     private var wakeRebuild: DispatchWorkItem?
     /// Sleep and the wake settle window can temporarily report no displays.
     /// Main thread only; that gap must never be treated as an unplug.
@@ -209,8 +211,13 @@ final class BrightnessService: ObservableObject {
     /// the tap so the tap thread never reads published state.
     private var overlayReplacesNativeOSD = false
     /// Where a plain key press lands, sampled the same way: the display under
-    /// the pointer, or the one the system's own keys move.
+    /// the pointer (or with the focused window, when keys follow focus), or
+    /// the one the system's own keys move.
     private var functionKeysFollowPointer = false
+    private var functionKeysFollowFocus = false
+    /// The active app, kept from activation notices so the plain key tap's
+    /// thread never asks the workspace. Under `keyThreadLock`.
+    private var keyFocusPID: pid_t?
     private var functionKeySystemTarget: CGDirectDisplayID?
     /// The chosen key step, sampled the same way, for the presses this app
     /// sends on to the system as its own quarter steps.
@@ -636,14 +643,17 @@ final class BrightnessService: ObservableObject {
         guard running, AppFeature.brightness.isAvailable, SessionActivity.shared.isActive,
               UserDefaults.standard.bool(forKey: DefaultsKey.displayBrightnessShortcutsEnabled)
         else { return }
+        let followsFocus = UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysFollowFocus)
         let pointer = NSEvent.mouseLocation
         let pointerDisplay = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
             .flatMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
         let eligible = Set(displays.filter { $0.isActive && $0.method != nil
             && !pendingDisplayIDs.contains($0.id) }.map(\.id))
         guard let id = BrightnessSupport.shortcutDisplay(
-            followsPointer: UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled),
-            pointerDisplay: pointerDisplay, primaryDisplay: CGMainDisplayID(), eligible: eligible),
+            followsPointer: followsFocus
+                || UserDefaults.standard.bool(forKey: DefaultsKey.brightnessKeysEnabled),
+            pointerDisplay: (followsFocus ? focusedWindowDisplay() : nil) ?? pointerDisplay,
+            primaryDisplay: CGMainDisplayID(), eligible: eligible),
               let method = displays.first(where: { $0.id == id })?.method else { return }
         step(id, method: method, delta: keyStep.limited(delta),
              showOSD: UserDefaults.standard.bool(forKey: DefaultsKey.brightnessOSDEnabled))
@@ -684,6 +694,7 @@ final class BrightnessService: ObservableObject {
         }
         screenUnlockObserver = observeScreenUnlock(in: DistributedNotificationCenter.default())
         installWakeObservers()
+        installFocusObserver()
         refresh()
     }
 
@@ -717,6 +728,7 @@ final class BrightnessService: ObservableObject {
         if let screenUnlockObserver { DistributedNotificationCenter.default().removeObserver(screenUnlockObserver) }
         screenUnlockObserver = nil
         removeWakeObservers()
+        removeFocusObserver()
         rebuildDebounce?.cancel()
         rebuildDebounce = nil
         stateLock.lock()
@@ -1438,14 +1450,14 @@ final class BrightnessService: ObservableObject {
     private func syncKeyTap() {
         guard !tapsAreSuspended() else { return }
         let defaults = UserDefaults.standard
-        let wantsKeyRouting = defaults.bool(forKey: DefaultsKey.brightnessKeysEnabled)
+        let followsFocus = defaults.bool(forKey: DefaultsKey.brightnessKeysFollowFocus)
+        let wantsKeyRouting = followsFocus || defaults.bool(forKey: DefaultsKey.brightnessKeysEnabled)
         // An island away in full screen, or set to stay hidden until hover
         // without showing activity, shows no notices while closed, so its
         // keys keep the system's own feedback. The plain key tap runs on its
         // own thread and keeps this sample; the island asks for a new one
         // when full screen hides it.
         let wantsBrightnessOSD = BrightnessSupport.overlayReplacesNative(
-            overlayEnabled: defaults.bool(forKey: DefaultsKey.brightnessOSDEnabled),
             islandRoutes: NotchSupport.routes(.brightness),
             islandShowsNotices: NotchService.shared.acceptsSystemFeedback
                 && !NotchSupport.hidesNoticesUntilHover(in: defaults)) && brightnessOSDSupported
@@ -1477,6 +1489,7 @@ final class BrightnessService: ObservableObject {
                 functionKeysAdjustBrightness = adjusts
                 overlayReplacesNativeOSD = overlayReplaces
                 functionKeysFollowPointer = wantsKeyRouting
+                functionKeysFollowFocus = followsFocus
                 functionKeySystemTarget = systemTarget
                 functionKeyStep = keyStep
             }
@@ -1713,15 +1726,17 @@ final class BrightnessService: ObservableObject {
             return nil
         }
 
-        let (followsPointer, systemTarget, overlayReplacesNative) = keyThreadLock.withLock {
-            (functionKeysFollowPointer, functionKeySystemTarget, overlayReplacesNativeOSD)
+        let (followsPointer, followsFocus, systemTarget, overlayReplacesNative) = keyThreadLock.withLock {
+            (functionKeysFollowPointer, functionKeysFollowFocus, functionKeySystemTarget, overlayReplacesNativeOSD)
         }
         var pointerDisplay: CGDirectDisplayID = 0
         var matched: UInt32 = 0
         let underPointer = followsPointer
             && CGGetDisplaysWithPoint(event.location, 1, &pointerDisplay, &matched) == .success && matched > 0
+        // Following focus, the front window decides; with none, the pointer.
+        let routedDisplay = (followsFocus ? focusedWindowDisplay() : nil) ?? (underPointer ? pointerDisplay : nil)
         guard let displayID = BrightnessSupport.plainKeyTarget(followsPointer: followsPointer,
-                                                               pointerDisplay: underPointer ? pointerDisplay : nil,
+                                                               pointerDisplay: routedDisplay,
                                                                systemTarget: systemTarget)
         else { return leaveToSystem() }
 
@@ -1958,7 +1973,9 @@ final class BrightnessService: ObservableObject {
         else { return Unmanaged.passUnretained(event) }
 
         let defaults = UserDefaults.standard
-        let followsPointer = defaults.bool(forKey: DefaultsKey.brightnessKeysEnabled)
+        let followsFocus = defaults.bool(forKey: DefaultsKey.brightnessKeysFollowFocus)
+        // Focus routes presses exactly as the pointer does, to another display.
+        let followsPointer = followsFocus || defaults.bool(forKey: DefaultsKey.brightnessKeysEnabled)
         let showsOverlay = defaults.bool(forKey: DefaultsKey.brightnessOSDEnabled)
         let keyStep = self.keyStep
         let delta = keyStep.limited(ownedDelta)
@@ -1977,10 +1994,12 @@ final class BrightnessService: ObservableObject {
         // This tap runs on the main thread, so every press asks the island
         // whether it shows notices right now.
         let wantsBrightnessOSD = BrightnessSupport.overlayReplacesNative(
-            overlayEnabled: showsOverlay, islandRoutes: NotchSupport.routes(.brightness),
+            islandRoutes: NotchSupport.routes(.brightness),
             islandShowsNotices: NotchService.shared.showsSystemFeedback)
         let displayID: CGDirectDisplayID
-        if followsPointer {
+        if followsFocus, let focused = focusedWindowDisplay() {
+            displayID = focused
+        } else if followsPointer {
             let pointer = NSEvent.mouseLocation
             guard let screen = NSScreen.screens.first(where: {
                 NSMouseInRect(pointer, $0.frame, false)
@@ -2040,6 +2059,42 @@ final class BrightnessService: ObservableObject {
         swallowedMediaKeys.insert(increases)
         step(displayID, method: route.method, delta: delta, showOSD: showsOverlay)
         return nil
+    }
+
+    /// The display holding the active app's front window, for keys that
+    /// follow focus. Only the window server is asked, so the plain key tap's
+    /// thread can call it too.
+    private func focusedWindowDisplay() -> CGDirectDisplayID? {
+        guard let pid = keyThreadLock.withLock({ keyFocusPID }),
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return nil }
+        var frames: [CGDirectDisplayID: CGRect] = [:]
+        for id in ids.prefix(Int(count)) { frames[id] = CGDisplayBounds(id) }
+        return BrightnessSupport.focusedWindowDisplay(in: windows, activePID: pid, displays: frames)
+    }
+
+    private func installFocusObserver() {
+        guard focusObserver == nil else { return }
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        keyThreadLock.withLock { keyFocusPID = frontmost }
+        focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let self, let pid = app?.processIdentifier else { return }
+            self.keyThreadLock.withLock { self.keyFocusPID = pid }
+        }
+    }
+
+    private func removeFocusObserver() {
+        if let focusObserver { NSWorkspace.shared.notificationCenter.removeObserver(focusObserver) }
+        focusObserver = nil
+        keyThreadLock.withLock { keyFocusPID = nil }
     }
 
     private func currentSystemBrightness(for id: CGDirectDisplayID,
@@ -2899,6 +2954,37 @@ final class BrightnessService: ObservableObject {
             AppVolumeMixer.shared.refreshMonitorOutput()
             self.syncKeyTap()
         }
+    }
+
+    // MARK: - DDC power (Turn off the display)
+
+    /// Puts a DDC monitor in DPM off (VCP 0xD6 = 4) or back on (1), so its
+    /// backlight goes out instead of showing black. Does nothing for displays
+    /// without a DDC route. Runs on the work queue, after any pending write;
+    /// `wait` blocks until it is sent.
+    func setDDCPower(_ on: Bool, for ids: [CGDirectDisplayID], wait: Bool = false) {
+        guard !ids.isEmpty else { return }
+        let work = { [weak self] in
+            guard let self else { return }
+            for id in ids {
+                self.stateLock.lock()
+                let route = self.routes[id]
+                self.stateLock.unlock()
+                guard let route, route.method == .ddc, let service = route.service else { continue }
+                let packet = BrightnessSupport.writePacket(code: BrightnessSupport.powerModeCode,
+                                                           value: on ? 1 : 4)
+                let ok = self.ddcSend(to: id, service: service, chip: route.chipAddress, packet: packet)
+                Self.log.log("ddc power display \(id) on \(on) ok \(ok)")
+            }
+        }
+        if wait { workQueue.sync(execute: work) } else { workQueue.async(execute: work) }
+    }
+
+    /// External displays Vorssaint drives over DDC.
+    var ddcDisplayIDs: [CGDirectDisplayID] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return routes.compactMap { $0.value.method == .ddc ? $0.key : nil }
     }
 
     /// Commit retry state with the same generation that publishes the routes, on main.

@@ -59,6 +59,7 @@ enum QuickLauncherContract {
         let name: String
         func toggle() { events.append(name + ".toggle") }
         func capture() { events.append(name + ".capture") }
+        func capture(_ mode: CaptureMode) { events.append(name + "." + mode.rawValue) }
         func pick() { events.append(name + ".pick") }
         func show() { events.append(name + ".show") }
         func showInNotchIfEnabled() -> Bool {
@@ -68,17 +69,21 @@ enum QuickLauncherContract {
         }
         func showHistoryWindow() { events.append(name + ".showHistoryWindow") }
         func activate() { events.append(name + ".activate") }
+        func start() { events.append(name + ".start") }
+        func downloadCopiedLink() { events.append(name + ".downloadCopiedLink") }
     }
     enum KeepAwakeManager { static let shared = Spy(name: "keepAwake") }
     enum MicMuteService { static let shared = Spy(name: "micMute") }
-    enum ScreenTextService { static let shared = Spy(name: "screenOCR") }
-    enum ScreenshotService { static let shared = Spy(name: "screenshot") }
+    enum CaptureMode: String { case region, window, display, text }
+    enum CaptureService { static let shared = Spy(name: "capture") }
     enum ScreenRecorderService { static let shared = Spy(name: "recorder") }
     enum ColorSamplerService { static let shared = Spy(name: "colorPicker") }
     enum CameraPreviewService { static let shared = Spy(name: "camera") }
     enum ScratchpadService { static let shared = Spy(name: "scratchpad") }
     enum ClipboardHistoryService { static let shared = Spy(name: "clipboard") }
     enum CleaningModeManager { static let shared = Spy(name: "cleaning") }
+    enum ScreenOffManager { static let shared = Spy(name: "screenOff") }
+    enum AudioDownloadService { static let shared = Spy(name: "audioDownload") }
 
     static func run(_ suite: TestSuite) {
         let domain = "com.vorssaint.tests.quick-launcher-presentation"
@@ -94,14 +99,16 @@ enum QuickLauncherContract {
         let cases: [(QuickLauncherItem, AppFeature, String?, Double?)] = [
             (.keepAwake, .keepAwake, "keepAwake.toggle", nil),
             (.micMute, .micMute, "micMute.toggle", nil),
-            (.screenOCR, .screenOCR, "screenOCR.capture", 0.15),
-            (.screenshot, .screenshot, "screenshot.capture", 0.15),
+            (.screenOCR, .capture, "capture.text", 0.15),
+            (.screenshot, .capture, "capture.region", 0.15),
             (.screenRecorder, .screenRecorder, "recorder.toggle", 0.15),
             (.colorPicker, .colorPicker, "colorPicker.pick", 0.15),
             (.cameraPreview, .cameraPreview, "camera.show", 0.15),
             (.scratchpad, .scratchpad, "scratchpad.show", 0.15),
             (.clipboard, .clipboardHistory, "clipboard.showHistoryWindow", 0.1),
             (.cleaning, .cleaningMode, "cleaning.activate", 0.1),
+            (.screenOff, .screenOff, "screenOff.start", 0.15),
+            (.audioDownload, .audioDownload, "audioDownload.downloadCopiedLink", 0.15),
             (.windowLayout, .windowLayout, nil, nil),
             (.homebrew, .homebrew, nil, nil),
             (.media, .mediaTools, nil, nil),
@@ -163,9 +170,22 @@ enum QuickLauncherContract {
                      "an active recording tile offers stopping and shows its active state")
         suite.expect(QuickLauncherItem.allCases.allSatisfy { !tile.display($0).0.isEmpty },
                      "every tile has an icon")
+        suite.expect([1, 2, 3, 4, 5, 6, 7, 9].map { QuickLauncherItem.gridColumns(count: $0) } == [2, 2, 3, 2, 3, 3, 3, 3],
+                     "four tiles make a 2×2 grid, other counts keep three columns (two at least)")
+        gridContracts(suite)
         presentationContracts(suite)
         compositionContracts(suite)
         railContracts(suite)
+    }
+
+    private static func gridContracts(_ suite: TestSuite) {
+        let launcher = Launcher()
+        launcher.candidates = [.keepAwake, .micMute, .scratchpad, .audioDownload]
+        launcher.selectedIndex = 0
+        launcher.moveSelection(.down)
+        suite.expect(launcher.selectedIndex == 2, "Down in a 2×2 grid moves to the tile below, not three ahead")
+        launcher.moveSelection(.right)
+        suite.expect(launcher.selectedIndex == 3, "Right in a 2×2 grid's second row reaches the last tile")
     }
 
     private static func presentationContracts(_ suite: TestSuite) {

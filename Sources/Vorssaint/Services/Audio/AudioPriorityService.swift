@@ -25,6 +25,10 @@ final class AudioPriorityService: ObservableObject {
     @Published private(set) var inputPriorityEnabled = false
     @Published private(set) var outputPriorityUIDs: [String] = []
     @Published private(set) var inputPriorityUIDs: [String] = []
+    /// Connected devices the user took out of a list. They stay out, and are
+    /// never picked automatically, until they are added back.
+    @Published private(set) var removedOutputUIDs: [String] = []
+    @Published private(set) var removedInputUIDs: [String] = []
     @Published private(set) var deviceNames: [String: String] = [:]
 
     private var cancellables = Set<AnyCancellable>()
@@ -40,6 +44,8 @@ final class AudioPriorityService: ObservableObject {
     private var unplacedOutputUIDs = Set<String>()
     private var unplacedInputUIDs = Set<String>()
     private var placementWork: DispatchWorkItem?
+    /// Until this uptime a default input macOS switches to is taken back.
+    private var inputReclaimEnd: TimeInterval = 0
     private var started = false
 
     private init() {}
@@ -79,6 +85,12 @@ final class AudioPriorityService: ObservableObject {
             .sink { [weak self] in self?.observeInputDevices($0) }
             .store(in: &cancellables)
 
+        AudioInputDeviceManager.shared.$currentInputDeviceUID
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.observeCurrentInput($0) }
+            .store(in: &cancellables)
+
         mergeAvailableDevicesIntoPriorityLists()
         updateDeviceNames()
     }
@@ -94,6 +106,7 @@ final class AudioPriorityService: ObservableObject {
         pendingInputUIDs = nil
         pendingOutputPreferenceChange = false
         pendingInputPreferenceChange = false
+        inputReclaimEnd = 0
         placementWork?.cancel()
         placementWork = nil
         unplacedOutputUIDs.removeAll()
@@ -113,6 +126,12 @@ final class AudioPriorityService: ObservableObject {
             defaults.array(forKey: DefaultsKey.audioPriorityOutputUIDs) ?? [])
         inputPriorityUIDs = Defaults.sanitizedAudioPriorityUIDs(
             defaults.array(forKey: DefaultsKey.audioPriorityInputUIDs) ?? [])
+        removedOutputUIDs = Defaults.sanitizedAudioPriorityUIDs(
+            defaults.array(forKey: DefaultsKey.audioPriorityRemovedOutputUIDs) ?? [])
+            .filter { !outputPriorityUIDs.contains($0) }
+        removedInputUIDs = Defaults.sanitizedAudioPriorityUIDs(
+            defaults.array(forKey: DefaultsKey.audioPriorityRemovedInputUIDs) ?? [])
+            .filter { !inputPriorityUIDs.contains($0) }
         deviceNames = Defaults.sanitizedAudioPriorityDeviceNames(
             defaults.dictionary(forKey: DefaultsKey.audioPriorityDeviceNames) ?? [:])
     }
@@ -180,24 +199,54 @@ final class AudioPriorityService: ObservableObject {
         }
     }
 
-    /// Removes a disconnected entry. A connected device stays, because the
-    /// list would add it straight back.
-    func removeOutputPriorityUID(_ uid: String) {
-        guard !isOutputAvailable(uid) else { return }
-        setOutputPriorityUIDs(outputPriorityUIDs.filter { $0 != uid })
+    /// Takes a device out of the output list. Priority only steps in when the
+    /// device in use was removed, so a manual choice survives a clean-up.
+    func removeOutput(_ uid: String) {
+        let result = MixerRoutingSupport.removingPriorityDevice(
+            uid, from: outputPriorityUIDs, removed: removedOutputUIDs, isAvailable: isOutputAvailable(uid))
+        storeRemovedOutputUIDs(result.removed)
+        storeOutputPriorityUIDs(result.list)
+        updateDeviceNames()
+        if outputPriorityEnabled, uid == AppVolumeMixer.shared.currentOutputDeviceUID {
+            pendingOutputPreferenceChange = true
+            scheduleEnforcement()
+        }
     }
 
-    func removeInputPriorityUID(_ uid: String) {
-        guard !isInputAvailable(uid) else { return }
-        setInputPriorityUIDs(inputPriorityUIDs.filter { $0 != uid })
+    func removeInput(_ uid: String) {
+        let result = MixerRoutingSupport.removingPriorityDevice(
+            uid, from: inputPriorityUIDs, removed: removedInputUIDs, isAvailable: isInputAvailable(uid))
+        storeRemovedInputUIDs(result.removed)
+        storeInputPriorityUIDs(result.list)
+        updateDeviceNames()
+        if inputPriorityEnabled, uid == AudioInputDeviceManager.shared.currentInputDeviceUID {
+            pendingInputPreferenceChange = true
+            scheduleEnforcement()
+        }
+    }
+
+    /// Puts a removed device back below the other hardware.
+    func addBackOutput(_ uid: String) {
+        storeRemovedOutputUIDs(removedOutputUIDs.filter { $0 != uid })
+        storeOutputPriorityUIDs(MixerRoutingSupport.placingNewPriorityDevice(
+            uid, in: outputPriorityUIDs, isCurrent: false, tier: outputTier))
+        updateDeviceNames()
+    }
+
+    func addBackInput(_ uid: String) {
+        storeRemovedInputUIDs(removedInputUIDs.filter { $0 != uid })
+        storeInputPriorityUIDs(MixerRoutingSupport.placingNewPriorityDevice(
+            uid, in: inputPriorityUIDs, isCurrent: false, tier: inputTier))
+        updateDeviceNames()
     }
 
     // MARK: - Device name tracking
 
     /// Updates the stored last-known-name map for UIDs that are currently in a
-    /// priority list, using the names observed by the shared device services.
+    /// priority list or removed from one, using the names observed by the shared device services.
     private func updateDeviceNames() {
-        let allPriorityUIDs = Set(outputPriorityUIDs + inputPriorityUIDs)
+        let allPriorityUIDs = Set(outputPriorityUIDs + inputPriorityUIDs
+            + removedOutputUIDs + removedInputUIDs)
         guard !allPriorityUIDs.isEmpty else {
             if !deviceNames.isEmpty {
                 deviceNames = [:]
@@ -231,7 +280,7 @@ final class AudioPriorityService: ObservableObject {
         let outputs = mixer.outputDevices.filter(\.canBeDefaultOutput)
         if outputPriorityUIDs.isEmpty {
             storeOutputPriorityUIDs(MixerRoutingSupport.initialPriorityList(
-                availableUIDs: outputs.map(\.uid),
+                availableUIDs: outputs.map(\.uid).filter { !removedOutputUIDs.contains($0) },
                 currentUID: mixer.currentOutputDeviceUID,
                 tier: outputTier))
         } else {
@@ -240,7 +289,8 @@ final class AudioPriorityService: ObservableObject {
                 connected: outputs.map { (uid: $0.uid, name: $0.name, isAirPlay: $0.isAirPlay) },
                 storedNames: deviceNames))
             unplacedOutputUIDs.subtract(outputPriorityUIDs)
-            let unseen = outputs.map(\.uid).filter { !outputPriorityUIDs.contains($0) }
+            let unseen = MixerRoutingSupport.unrankedPriorityUIDs(
+                availableUIDs: outputs.map(\.uid), in: outputPriorityUIDs, removed: removedOutputUIDs)
             unplacedOutputUIDs.formUnion(unseen)
             if !unseen.isEmpty { schedulePlacement() }
         }
@@ -248,11 +298,12 @@ final class AudioPriorityService: ObservableObject {
         let inputManager = AudioInputDeviceManager.shared
         if inputPriorityUIDs.isEmpty {
             storeInputPriorityUIDs(MixerRoutingSupport.initialPriorityList(
-                availableUIDs: inputManager.inputDevices.map(\.uid),
+                availableUIDs: inputManager.inputDevices.map(\.uid).filter { !removedInputUIDs.contains($0) },
                 currentUID: inputManager.currentInputDeviceUID,
                 tier: inputTier))
         } else {
-            let unseen = inputManager.inputDevices.map(\.uid).filter { !inputPriorityUIDs.contains($0) }
+            let unseen = MixerRoutingSupport.unrankedPriorityUIDs(
+                availableUIDs: inputManager.inputDevices.map(\.uid), in: inputPriorityUIDs, removed: removedInputUIDs)
             unplacedInputUIDs.formUnion(unseen)
             if !unseen.isEmpty { schedulePlacement() }
         }
@@ -308,6 +359,18 @@ final class AudioPriorityService: ObservableObject {
         guard sanitized != inputPriorityUIDs else { return }
         inputPriorityUIDs = sanitized
         UserDefaults.standard.set(sanitized, forKey: DefaultsKey.audioPriorityInputUIDs)
+    }
+
+    private func storeRemovedOutputUIDs(_ uids: [String]) {
+        guard uids != removedOutputUIDs else { return }
+        removedOutputUIDs = uids
+        UserDefaults.standard.set(uids, forKey: DefaultsKey.audioPriorityRemovedOutputUIDs)
+    }
+
+    private func storeRemovedInputUIDs(_ uids: [String]) {
+        guard uids != removedInputUIDs else { return }
+        removedInputUIDs = uids
+        UserDefaults.standard.set(uids, forKey: DefaultsKey.audioPriorityRemovedInputUIDs)
     }
 
     /// Devices that are not connected now keep the plain hardware tier.
@@ -381,6 +444,36 @@ final class AudioPriorityService: ObservableObject {
         scheduleEnforcement()
     }
 
+    /// The default input changed. Going to none, which picking a device never
+    /// does, or changing right after hardware did is macOS' doing: priority
+    /// takes it back. Any other change is his choice and stays.
+    private func observeCurrentInput(_ uid: String?) {
+        guard inputPriorityEnabled, settledInputUIDs != nil else { return }
+        guard let uid else {
+            openInputReclaimWindow()
+            return
+        }
+        let target = MixerRoutingSupport.firstAvailablePriorityDeviceUID(
+            orderedUIDs: inputPriorityUIDs,
+            availableUIDs: Set(AudioInputDeviceManager.shared.inputDevices.map(\.uid)))
+        guard MixerRoutingSupport.reclaimsInput(
+            currentUID: uid, targetUID: target,
+            now: ProcessInfo.processInfo.systemUptime, windowEnd: inputReclaimEnd) else { return }
+        pendingInputPreferenceChange = true
+        scheduleEnforcement()
+    }
+
+    private func openInputReclaimWindow() {
+        inputReclaimEnd = ProcessInfo.processInfo.systemUptime + MixerRoutingSupport.inputReclaimWindow
+    }
+
+    /// He picked a microphone in Vorssaint: that stays, even right after
+    /// hardware changed.
+    func inputPickedByHand() {
+        inputReclaimEnd = 0
+        pendingInputPreferenceChange = false
+    }
+
     private func scheduleEnforcement() {
         guard started else { return }
         enforceDebounce?.cancel()
@@ -399,11 +492,13 @@ final class AudioPriorityService: ObservableObject {
                 previousUIDs: settledOutputUIDs,
                 currentUIDs: $0)
         } ?? false)
-        let enforceInput = pendingInputPreferenceChange || (pendingInputUIDs.map {
+        let inputsChanged = pendingInputUIDs.map {
             MixerRoutingSupport.deviceAvailabilityChanged(
                 previousUIDs: settledInputUIDs,
                 currentUIDs: $0)
-        } ?? false)
+        } ?? false
+        if inputsChanged { openInputReclaimWindow() }
+        let enforceInput = pendingInputPreferenceChange || inputsChanged
         if let pendingOutputUIDs { settledOutputUIDs = pendingOutputUIDs }
         if let pendingInputUIDs { settledInputUIDs = pendingInputUIDs }
         pendingOutputUIDs = nil

@@ -17,6 +17,7 @@ struct EnergySettings: View {
     @ObservedObject private var brightness = BrightnessService.shared
     @AppStorage(DefaultsKey.brightnessControlEnabled) private var brightnessEnabled = false
     @AppStorage(DefaultsKey.brightnessKeysEnabled) private var brightnessKeysEnabled = false
+    @AppStorage(DefaultsKey.brightnessKeysFollowFocus) private var brightnessKeysFollowFocus = false
     @AppStorage(DefaultsKey.brightnessOSDEnabled) private var brightnessOSDEnabled = false
     @AppStorage(DefaultsKey.displayVolumeEnabled) private var displayVolume = false
     @AppStorage(DefaultsKey.displayVolumeKeysEnabled) private var displayVolumeKeys = false
@@ -344,7 +345,22 @@ struct EnergySettings: View {
                             Toggle(strings.keysToggle, isOn: $brightnessKeysEnabled)
                                 .labelsHidden()
                                 .onChange(of: brightnessKeysEnabled) { _, isOn in
-                                    if isOn { Permissions.shared.requestAccessibility() }
+                                    if isOn {
+                                        brightnessKeysFollowFocus = false
+                                        Permissions.shared.requestAccessibility()
+                                    }
+                                    BrightnessService.shared.syncWithPreferences()
+                                }
+                        }
+                        SettingsRow(symbol: "macwindow", title: strings.focusKeysToggle,
+                                    caption: strings.focusKeysCaption) {
+                            Toggle(strings.focusKeysToggle, isOn: $brightnessKeysFollowFocus)
+                                .labelsHidden()
+                                .onChange(of: brightnessKeysFollowFocus) { _, isOn in
+                                    if isOn {
+                                        brightnessKeysEnabled = false
+                                        Permissions.shared.requestAccessibility()
+                                    }
                                     BrightnessService.shared.syncWithPreferences()
                                 }
                         }
@@ -390,7 +406,8 @@ struct EnergySettings: View {
                                 MonitorVolumeKeyControls(strings: strings)
                             }
                         }
-                        if brightnessKeysEnabled || brightnessOSDEnabled || (displayVolume && displayVolumeKeys)
+                        if brightnessKeysEnabled || brightnessKeysFollowFocus || brightnessOSDEnabled
+                            || (displayVolume && displayVolumeKeys)
                             || BrightnessSupport.KeyStep.sanitized(brightnessKeyStep) != .standard,
                            !permissions.accessibility {
                             PermissionRow(kind: .accessibility)

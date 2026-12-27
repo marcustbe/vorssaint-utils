@@ -69,41 +69,27 @@ enum PanelSurface {
         return false
     }
 
+    /// The tint laid over the panel's glass itself (part of the material, not a
+    /// fill on it), so text keeps its contrast over a busy wallpaper.
     static func baseFill(for scheme: ColorScheme) -> Color {
         scheme == .light ? Color.white.opacity(0.68) : Color.black.opacity(0.42)
     }
 
-    static func cardFill(for scheme: ColorScheme) -> Color {
-        scheme == .light ? Color.white.opacity(0.38) : Color.white.opacity(0.075)
+    /// The menu panel's own tint. Darker than `baseFill` in dark mode, so a
+    /// bright wallpaper stays a hint of colour and the controls read clearly.
+    static func panelFill(for scheme: ColorScheme) -> Color {
+        scheme == .light ? baseFill(for: scheme) : Color.black.opacity(0.64)
     }
 
-    static func controlFill(for scheme: ColorScheme) -> Color {
-        scheme == .light ? Color.black.opacity(0.055) : Color.white.opacity(0.085)
+    /// Icons that carry the accent in light mode. Blue on the dark glass has too
+    /// little contrast, so the panel's go white there, as in Control Center.
+    static func accentIcon(for scheme: ColorScheme, island: Bool = false) -> Color {
+        scheme == .dark && !island ? .primary : .accentColor
     }
 
-    /// Raised contrast is asked for by someone who cannot see a hairline at a
-    /// tenth of an opacity, so the outlines that separate one card from the
-    /// next are the ones that answer. A panel is rebuilt every time it opens,
-    /// which is when a change to this setting shows.
-    static func border(for scheme: ColorScheme) -> Color {
-        let raised = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        return scheme == .light
-            ? Color.black.opacity(raised ? 0.24 : 0.09)
-            : Color.white.opacity(raised ? 0.28 : 0.11)
-    }
-
-    /// A control that sits ON a glass surface rather than in it: the system's
-    /// own round toggles read as physical because they are lighter than what
-    /// is behind them and carry their own shadow.
-    static func raisedFill(for scheme: ColorScheme) -> Color {
-        scheme == .light ? Color.white.opacity(0.88) : Color.white.opacity(0.14)
-    }
-
-    static func raisedBorder(for scheme: ColorScheme) -> Color {
-        let raised = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        return scheme == .light
-            ? Color.black.opacity(raised ? 0.22 : 0.07)
-            : Color.white.opacity(raised ? 0.32 : 0.16)
+    /// Cards are washes on the glass, not plates on it, so they cast no drop.
+    static func cardShadow(for scheme: ColorScheme) -> Color {
+        Color.clear
     }
 
     static func raisedShadow(for scheme: ColorScheme) -> Color {
@@ -121,18 +107,19 @@ enum PanelSurface {
 }
 
 func sectionTitle(_ text: String) -> some View {
-    Text(text.uppercased())
-        .font(.system(size: 10, weight: .semibold))
-        .kerning(0.5)
-        .foregroundStyle(.secondary)
+    Text(text)
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.primary)
 }
 
 extension View {
     /// The rounded card background used by every panel section. A card
     /// holding a list of rows is not padded: each row brings its own insets,
     /// so hover highlights and separators can reach the card's edges.
-    func panelCard(interactive: Bool = true, padded: Bool = true) -> some View {
-        modifier(PanelCardModifier(interactive: interactive, padded: padded))
+    func panelCard(interactive: Bool = true, padded: Bool = true,
+                   cornerRadius: CGFloat = 10, selected: Bool = false) -> some View {
+        modifier(PanelCardModifier(interactive: interactive, padded: padded,
+                                   cornerRadius: cornerRadius, selected: selected))
     }
 
     /// A restrained glass base where the popover hosts full-size content.
@@ -145,24 +132,162 @@ extension View {
 private struct PanelCardModifier: ViewModifier {
     var interactive: Bool
     var padded = true
+    var cornerRadius: CGFloat = 10
+    var selected = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.notchPresentation) private var notchPresentation
 
     func body(content: Content) -> some View {
         if notchPresentation {
-            content.padding(padded ? 12 : 0).modifier(NotchControlSurface(cornerRadius: 18, interactive: interactive))
+            content.padding(padded ? 12 : 0).modifier(NotchControlSurface(cornerRadius: 18, selected: selected, interactive: interactive))
         } else {
+        // The fill alone groups a section; the outline is kept for raised
+        // contrast, where a fill this faint is not enough.
         content
             .padding(padded ? 10 : 0)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(PanelSurface.cardFill(for: colorScheme))
-            )
+            .background(PanelCardSurface(cornerRadius: cornerRadius, fill: selected ? .selected : .card))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(PanelSurface.border(for: colorScheme), lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .glassBorder(contrast == .increased ? .line : .clear, lineWidth: 0.7)
             )
         }
+    }
+}
+
+/// A card on the panel's glass: the blended card fill with its faint drop in
+/// light mode. The drop is its own blurred shape behind the card, so the card
+/// itself still blends with the glass.
+struct PanelCardSurface: View {
+    var cornerRadius: CGFloat
+    var fill: GlassFill = .card
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            shape
+                .fill(PanelSurface.cardShadow(for: colorScheme))
+                .offset(y: 1)
+                .blur(radius: 1.5)
+            shape.glassFill(fill)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The panel's stand-in for `.bordered`: the system's bordered button draws a
+/// flat grey capsule that ignores the glass under it. Same capsule and sizes,
+/// filled with a blended glass fill instead.
+struct PanelBorderedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PanelBorderedButtonBody(configuration: configuration)
+    }
+}
+
+extension ButtonStyle where Self == PanelBorderedButtonStyle {
+    static var panelBordered: PanelBorderedButtonStyle { PanelBorderedButtonStyle() }
+}
+
+private struct PanelBorderedButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: fontSize))
+            .lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: minHeight)
+            .background(Capsule().glassFill(fill))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.45)
+            .onHover { hovering = $0 }
+    }
+
+    private var fill: GlassFill {
+        if isEnabled && configuration.isPressed { return .pressed }
+        if isEnabled && hovering { return GlassFill(light: 0.12, dark: 0.16) }
+        return GlassFill(light: 0.085, dark: 0.12)
+    }
+
+    private var fontSize: CGFloat {
+        switch controlSize {
+        case .mini: return 9.5
+        case .small: return 11
+        case .large, .extraLarge: return 14
+        default: return 13
+        }
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch controlSize {
+        case .mini: return 7
+        case .small: return 9
+        case .large, .extraLarge: return 14
+        default: return 11
+        }
+    }
+
+    private var minHeight: CGFloat {
+        switch controlSize {
+        case .mini: return 17
+        case .small: return 21
+        case .large, .extraLarge: return 30
+        default: return 25
+        }
+    }
+}
+
+/// The panel's text field: a blended well with a hairline edge in place of
+/// `.roundedBorder`, whose opaque field sits on the glass as a flat slab.
+struct PanelTextFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).glassFill(GlassFill(light: 0.05, dark: 0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).glassBorder(.line, lineWidth: 0.7))
+    }
+}
+
+extension TextFieldStyle where Self == PanelTextFieldStyle {
+    static var panel: PanelTextFieldStyle { PanelTextFieldStyle() }
+}
+
+/// A borderless panel button: nothing behind it at rest, a soft fill under
+/// the pointer and a darker one while pressed.
+struct PanelHoverButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 7
+
+    func makeBody(configuration: Configuration) -> some View {
+        PanelHoverButtonBody(configuration: configuration, cornerRadius: cornerRadius)
+    }
+}
+
+private struct PanelHoverButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let cornerRadius: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .glassFill(fill)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onHover { hovering = $0 }
+    }
+
+    private var fill: GlassFill {
+        guard isEnabled else { return .clear }
+        if configuration.isPressed { return .pressed }
+        return hovering ? .hover : .clear
     }
 }
 
@@ -201,7 +326,7 @@ private struct PanelGlassSurface: View {
                 .glassEffect(.regular, in: Rectangle())
                 .overlay(
                     Rectangle()
-                        .fill(PanelSurface.baseFill(for: colorScheme).opacity(colorScheme == .light ? 0.35 : 0.45))
+                        .fill(PanelSurface.panelFill(for: colorScheme).opacity(colorScheme == .light ? 0.62 : 0.85))
                 )
         } else {
             standardSurface
@@ -215,7 +340,7 @@ private struct PanelGlassSurface: View {
     private var standardSurface: some View {
         Rectangle()
             .fill(.regularMaterial)
-            .overlay(Rectangle().fill(PanelSurface.baseFill(for: colorScheme)))
+            .overlay(Rectangle().fill(PanelSurface.panelFill(for: colorScheme)))
     }
 }
 

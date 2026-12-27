@@ -637,13 +637,6 @@ final class ShelfTileView: NSView, NSDraggingSource {
         }
         menu.addItem(openWith)
 
-        if AppFeature.screenshot.isAvailable, ShelfInteractionSupport.editableImage(in: files.urls) != nil {
-            let edit = NSMenuItem(title: FeatureStrings.screenshot(L10n.shared.language).editButton,
-                                  action: #selector(editImage),
-                                  keyEquivalent: "")
-            edit.target = self
-            menu.addItem(edit)
-        }
 
         menu.addItem(sharePresenter.shareMenuItem(for: files.currentReferences, title: strings.shelfActionShare))
         menu.addItem(.separator())
@@ -745,12 +738,6 @@ final class ShelfTileView: NSView, NSDraggingSource {
     @objc private func openFilesWithApplication(_ sender: NSMenuItem) {
         guard let applicationURL = sender.representedObject as? URL else { return }
         actionFiles?.open(using: NSWorkspace.shared, with: applicationURL)
-    }
-
-    @objc private func editImage() {
-        guard let files = actionFiles, ShelfInteractionSupport.editableImage(in: files.urls) != nil,
-              let reference = files.currentReferences.first else { return }
-        ScreenshotService.shared.editImage(at: reference)
     }
 
     @objc private func revealFiles() {

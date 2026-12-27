@@ -139,6 +139,10 @@ final class SystemMonitor: ObservableObject {
     static let shared = SystemMonitor()
 
     @Published private(set) var snapshot = SystemSnapshot()
+    /// The newest reading of every metric, kept when nothing samples it. The
+    /// panel draws this one, so a page opens complete with its last numbers
+    /// and updates in place. Set right before `snapshot`, which publishes it.
+    private(set) var panelSnapshot = SystemSnapshot()
 
     private let queue = DispatchQueue(label: "com.vorssaint.utils.system-monitor", qos: .utility)
     private var timer: Timer?
@@ -719,6 +723,21 @@ final class SystemMonitor: ObservableObject {
         startTimer()
     }
 
+    /// Reads every panel page for a moment after launch, so the first opening
+    /// has numbers to show too.
+    func primePanelReadings() {
+        runOnMain { [weak self] in
+            guard let self, !self.menuPanelNeeds.any else { return }
+            let needs = SystemMonitorPanelNeeds(system: true, network: true, disk: true, power: true)
+            self.setMenuPanelNeeds(needs)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                // The panel opened meanwhile and asked for its own page.
+                guard let self, self.menuPanelNeeds == needs else { return }
+                self.setMenuPanelNeeds(.none)
+            }
+        }
+    }
+
     // MARK: - Refresh
 
     private func refresh(suppressImmediateGPU: Bool = false, forcing: Set<MonitorSamplingKind> = []) {
@@ -984,6 +1003,7 @@ final class SystemMonitor: ObservableObject {
                 let planChanged = plan != self.lastPublishedPlan
                     || foregroundSampling != self.lastPublishedForeground
                 if sampledAnything || planChanged {
+                    self.panelSnapshot = Self.fillingUnsampled(next, from: self.panelSnapshot, plan: plan)
                     self.snapshot = next
                     self.lastPublishedPlan = plan
                     self.lastPublishedForeground = foregroundSampling
@@ -1229,5 +1249,61 @@ final class SystemMonitor: ObservableObject {
             return .unknown
         }
         return MemoryPressure(kernelLevel: level)
+    }
+}
+
+private extension SystemMonitor {
+    /// Fills what this tick's plan did not ask for from the last snapshot that
+    /// had it. A metric that was asked for and came back empty stays empty.
+    private static func fillingUnsampled(_ next: SystemSnapshot, from last: SystemSnapshot,
+                                 plan: SamplingPlan) -> SystemSnapshot {
+        var result = next
+        if !plan.needCPU {
+            result.cpuUsage = last.cpuUsage
+            result.cpuHistory = last.cpuHistory
+        }
+        if !plan.needGPUUsage {
+            result.gpuUsage = last.gpuUsage
+            result.gpuHistory = last.gpuHistory
+        }
+        if !plan.needMemory || next.memoryTotal == nil {
+            result.memoryUsed = last.memoryUsed
+            result.memoryAppUsed = last.memoryAppUsed
+            result.memoryTotal = last.memoryTotal
+            result.memoryCompressed = last.memoryCompressed
+            result.memoryCached = last.memoryCached
+            result.memorySwapUsed = last.memorySwapUsed
+            result.memoryPressure = last.memoryPressure
+        }
+        if !plan.needMemory {
+            result.memoryHistory = last.memoryHistory
+            result.memoryAppHistory = last.memoryAppHistory
+        }
+        // A rate needs two reads, so the first one after a pause has none.
+        result.netDownBytesPerSec = next.netDownBytesPerSec ?? last.netDownBytesPerSec
+        result.netUpBytesPerSec = next.netUpBytesPerSec ?? last.netUpBytesPerSec
+        if !plan.needNetwork {
+            result.netTotalDown = last.netTotalDown
+            result.netTotalUp = last.netTotalUp
+            result.netDownHistory = last.netDownHistory
+            result.netUpHistory = last.netUpHistory
+        }
+        if !plan.needDisk {
+            result.disk = last.disk
+            result.diskReadHistory = last.diskReadHistory
+            result.diskWriteHistory = last.diskWriteHistory
+        }
+        if !plan.needPower {
+            result.power = last.power
+            result.systemPowerHistory = last.systemPowerHistory
+            result.batteryHistory = last.batteryHistory
+        }
+        if !plan.needPeripheralBattery { result.peripheralBatteries = last.peripheralBatteries }
+        if !plan.needCPUTemperature { result.cpuTemperature = last.cpuTemperature }
+        if !plan.needGPUTemperature { result.gpuTemperature = last.gpuTemperature }
+        if !plan.needBatteryTemperature { result.batteryTemperature = last.batteryTemperature }
+        if !plan.needFanSpeed { result.fanSpeeds = last.fanSpeeds }
+        if !plan.needConnectedDevices { result.connectedDevices = last.connectedDevices }
+        return result
     }
 }

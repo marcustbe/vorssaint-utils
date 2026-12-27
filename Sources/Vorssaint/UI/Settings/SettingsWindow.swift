@@ -5,6 +5,11 @@ import AppKit
 
 /// Handles side buttons before the hosted SwiftUI controls can consume them.
 class SettingsWindow: NSWindow {
+    /// Full-size content lets the sidebar's glass run up under the traffic
+    /// lights, as in System Settings, instead of a title bar strip above it.
+    static let standardStyleMask: NSWindow.StyleMask =
+        [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+
     var router = SettingsRouter.shared
     // The app supplies capture state without making the window own a global input service.
     var isMouseButtonCaptureActive: () -> Bool = { false }

@@ -437,10 +437,13 @@ enum ScratchpadSaveContract {
     final class Store {
         var succeeds = false
         var writes = 0
+        var lastSavedDocument: ScratchpadDocument?
         func save(_ document: ScratchpadDocument) -> Bool {
             writes += 1
+            if succeeds { lastSavedDocument = document }
             return succeeds
         }
+        func takeMergeOverwrote() -> [ScratchpadPad] { [] }
     }
     enum HUD {
         static var messages: [String] = []
@@ -458,6 +461,8 @@ enum ScratchpadSaveContract {
             self.document = document
             applied += 1
         }
+        func applyFromDisk(_ document: ScratchpadDocument) { self.document = document }
+        func keepDeleted(_ text: String, name: String) {}
     }
 
     static func run(_ suite: TestSuite) {

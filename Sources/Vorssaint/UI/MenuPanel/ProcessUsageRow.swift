@@ -7,7 +7,9 @@ struct ProcessUsageRow: View {
     let row: ProcessUsage
     let value: String
     var iconSize: CGFloat = 15
-    var leadingPadding: CGFloat = 0
+    /// How much this app uses next to the top one; draws a small bar.
+    var share: Double? = nil
+    var shareTint: Color = .accentColor
 
     @Environment(\.notchPresentation) private var inNotch
     @ObservedObject private var l10n = L10n.shared
@@ -51,16 +53,24 @@ struct ProcessUsageRow: View {
                 .resizable()
                 .frame(width: iconSize, height: iconSize)
             Text(row.name)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
+            if let share {
+                Capsule()
+                    .glassFill(.primary(0.08))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(shareTint).frame(width: max(4, 48 * min(1, max(0, share))))
+                    }
+                    .frame(width: 48, height: 4)
+            }
             Text(value)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(minWidth: 58, alignment: .trailing)
         }
         .contentShape(Rectangle())
-        .padding(.leading, leadingPadding)
     }
 }

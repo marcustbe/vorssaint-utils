@@ -59,21 +59,23 @@ struct ScratchpadPad: Codable, Equatable, Identifiable {
     var name: String
     var text: String
     var modifiedAt: Date?
+    /// Pinned pads head the sidebar. Stored only while true (`nil` = not
+    /// pinned), so older files and unpinned pads read the same.
+    var pinned: Bool? = nil
+
+    var isPinned: Bool { pinned == true }
 
     // The store skips equal documents. Even with the same timestamp, a
     // different spelling of the same characters can move a task's NSRange.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.name == rhs.name && lhs.modifiedAt == rhs.modifiedAt
-            && (lhs.text as NSString).isEqual(to: rhs.text)
+            && lhs.pinned == rhs.pinned && (lhs.text as NSString).isEqual(to: rhs.text)
     }
 }
 
 /// The whole scratchpad state travels as one small document. Stable ids keep
 /// selection independent from names, while array order is the tab order.
 struct ScratchpadDocument: Codable, Equatable {
-    /// Keeps the tab strip and Settings backup deliberately small without
-    /// imposing a limit on the text inside any pad.
-    static let maximumPadCount = 12
     static let maximumNameLength = 40
 
     var pads: [ScratchpadPad]
@@ -105,14 +107,15 @@ struct ScratchpadDocument: Codable, Equatable {
     func sanitized(defaultName: String) -> ScratchpadDocument {
         var seen = Set<UUID>()
         var cleanPads: [ScratchpadPad] = []
-        for pad in pads.prefix(Self.maximumPadCount) where seen.insert(pad.id).inserted {
+        for pad in pads where seen.insert(pad.id).inserted {
             let fallback = ScratchpadSupport.nextPadName(defaultName: defaultName,
                                                          existingNames: cleanPads.map(\.name))
             let name = ScratchpadSupport.sanitizedPadName(pad.name)
             cleanPads.append(ScratchpadPad(id: pad.id,
                                            name: name.isEmpty ? fallback : name,
                                            text: pad.text,
-                                           modifiedAt: pad.text.isEmpty ? nil : pad.modifiedAt))
+                                           modifiedAt: pad.text.isEmpty ? nil : pad.modifiedAt,
+                                           pinned: pad.isPinned ? true : nil))
         }
         guard !cleanPads.isEmpty else { return .initial(defaultName: defaultName) }
         let selection = cleanPads.contains(where: { $0.id == selectedID })
@@ -120,13 +123,26 @@ struct ScratchpadDocument: Codable, Equatable {
         return ScratchpadDocument(pads: cleanPads, selectedID: selection)
     }
 
-    func addingPad(defaultName: String, id: UUID = UUID()) -> ScratchpadDocument? {
-        guard pads.count < Self.maximumPadCount else { return nil }
+    func addingPad(defaultName: String, id: UUID = UUID()) -> ScratchpadDocument {
         var next = self
         let name = ScratchpadSupport.nextPadName(defaultName: defaultName,
                                                  existingNames: pads.map(\.name))
         next.pads.append(ScratchpadPad(id: id, name: name, text: "", modifiedAt: nil))
         next.selectedID = id
+        return next
+    }
+
+    /// Deleted text back as a new pad, selected. A pad that had its own
+    /// name gets it back; one named by default gets the next default name.
+    func restoring(_ entry: ScratchpadDeletedText, defaultName: String, now: Date,
+                   id: UUID = UUID()) -> ScratchpadDocument {
+        var next = addingPad(defaultName: defaultName, id: id)
+        let name = ScratchpadSupport.sanitizedPadName(entry.name)
+        if !name.isEmpty, !ScratchpadSupport.isGeneratedName(name, defaultName: defaultName) {
+            next.pads[next.pads.count - 1].name = name
+        }
+        next.pads[next.pads.count - 1].text = entry.text
+        next.pads[next.pads.count - 1].modifiedAt = entry.text.isEmpty ? nil : now
         return next
     }
 
@@ -142,6 +158,14 @@ struct ScratchpadDocument: Codable, Equatable {
         guard !name.isEmpty, let index = pads.firstIndex(where: { $0.id == id }) else { return nil }
         var next = self
         next.pads[index].name = name
+        return next
+    }
+
+    /// Pins the pad, or unpins a pinned one.
+    func togglingPin(_ id: UUID) -> ScratchpadDocument? {
+        guard let index = pads.firstIndex(where: { $0.id == id }) else { return nil }
+        var next = self
+        next.pads[index].pinned = pads[index].isPinned ? nil : true
         return next
     }
 
@@ -187,21 +211,25 @@ enum ScratchpadFocusedShortcut {
         case find
         case findNext
         case findPrevious
+        /// Shift-Command-L, as in Apple Notes: the line (or selected lines)
+        /// becomes a checklist, or stops being one.
+        case checklist
     }
 
     static func action(charactersIgnoringModifiers: String?,
                        commandOnly: Bool,
                        shift: Bool = false,
-                       canCreatePad: Bool,
                        canClosePad: Bool) -> Action? {
         guard commandOnly else { return nil }
         switch charactersIgnoringModifiers?.lowercased() {
         case "g":
             return shift ? .findPrevious : .findNext
+        case "l" where shift:
+            return .checklist
         case _ where shift:
             return nil
         case "t":
-            return canCreatePad ? .createPad : nil
+            return .createPad
         case "w":
             return canClosePad ? .closeSelectedPad : .hidePad
         case "f":
@@ -251,7 +279,7 @@ enum ScratchpadSupport {
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible,
             appliesSourcePositionAttributes: true)
-        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+        guard let parsed = try? AttributedString(markdown: withoutFoldLines(previewSafeImages(text)), options: options) else {
             return [ScratchpadMarkdownBlock(kind: .paragraph,
                                             containerID: nil,
                                             text: AttributedString(text))]
@@ -404,6 +432,280 @@ enum ScratchpadSupport {
         return (NSRange(location: box + 1, length: 1), current.checked ? " " : "x")
     }
 
+    // MARK: - Checklists in the editor
+
+    /// The line that folds the checklist right under it. An HTML comment, so
+    /// the Markdown reads the same anywhere else.
+    static let checklistFoldMarker = "<!-- folded -->"
+    private static let checklistItemLine = try! NSRegularExpression(pattern: #"^[ \t]*([-*+][ \t]+\[( |x|X)?\])([ \t]|$)"#)
+    private static let checklistFoldLine = try! NSRegularExpression(pattern: #"^[ \t]*<!--[ \t]*folded[ \t]*-->[ \t]*$"#)
+    private static let codeFenceLine = try! NSRegularExpression(pattern: #"^[ \t]*(```|~~~)"#)
+
+    /// The text with each fold mark taken out, for the formatted reading: a
+    /// fold line is emptied and a mark at a line's end dropped. Lines stay
+    /// where they are, and what comes before a mark on its line, so every
+    /// task box keeps its line and column.
+    static func withoutFoldLines(_ text: String) -> String {
+        guard text.contains("<!--") else { return text }
+        return text.replacingOccurrences(of: #"(?m)[ \t]*<!--[ \t]*folded[ \t]*-->[ \t]*$"#, with: "",
+                                         options: .regularExpression)
+    }
+
+    // MARK: - Folding headings and list items
+
+    /// Ends a heading or list item line that is folded: what belongs under it
+    /// is hidden until it opens again.
+    static let foldSuffix = " <!-- folded -->"
+    private static let headingLine = try! NSRegularExpression(pattern: #"^(#{1,6})([ \t]|$)"#)
+    private static let listItemLine = try! NSRegularExpression(pattern: #"^([ \t]*)([-*+]|\d+[.)])([ \t]|$)"#)
+
+    private struct SourceLine {
+        let content: NSRange
+        let text: String
+        /// Inside a code block, or one of its fences.
+        let isCode: Bool
+        var isBlank: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    private static func sourceLines(of text: NSString) -> [SourceLine] {
+        var lines: [SourceLine] = []
+        var inFence = false
+        var location = 0
+        while location < text.length {
+            var lineEnd = 0
+            var contentsEnd = 0
+            text.getLineStart(nil, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+            let content = NSRange(location: location, length: contentsEnd - location)
+            let line = text.substring(with: content)
+            let fence = codeFenceLine.firstMatch(in: line, range: NSRange(location: 0, length: content.length)) != nil
+            lines.append(SourceLine(content: content, text: line, isCode: inFence || fence))
+            if fence { inFence.toggle() }
+            location = lineEnd
+        }
+        return lines
+    }
+
+    /// Whether a line ends in Markdown's own line break, two spaces or a
+    /// backslash: the next line is the same block, as Shift-Return makes it.
+    static func endsInSoftBreak(_ line: String) -> Bool {
+        // A line of only spaces (an open item's empty line) breaks nothing.
+        guard line.contains(where: { $0 != " " && $0 != "\t" }) else { return false }
+        return line.hasSuffix("  ") || line.hasSuffix("\t") || (line.hasSuffix("\\") && !line.hasSuffix("\\\\"))
+    }
+
+    /// Where each code block line sits, fences included.
+    static func codeLines(in text: NSString) -> [NSRange] {
+        guard text.range(of: "```").location != NSNotFound || text.range(of: "~~~").location != NSNotFound else { return [] }
+        return sourceLines(of: text).filter(\.isCode).map(\.content)
+    }
+
+    /// What Shift-Return does: a line break inside the same block, as
+    /// Markdown spells it (two spaces before the break). In a list item the
+    /// next line lines up under the item's words.
+    static func softBreakEdit(in text: String, selection: NSRange) -> (range: NSRange, replacement: String, caret: Int) {
+        let whole = text as NSString
+        let location = min(selection.location, whole.length)
+        let line = whole.lineRange(for: NSRange(location: location, length: 0))
+        let before = whole.substring(with: NSRange(location: line.location, length: location - line.location))
+        var indent = ""
+        if let listMarker, let match = listMarker.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) {
+            indent = String(repeating: " ", count: match.range.length)
+        } else {
+            indent = String(before.prefix { $0 == " " || $0 == "\t" })
+        }
+        let trailing = before.reversed().prefix { $0 == " " }.count
+        let spaces = String(repeating: " ", count: max(0, 2 - trailing))
+        let replacement = spaces + "\n" + indent
+        return (NSRange(location: location, length: selection.length), replacement, location + (replacement as NSString).length)
+    }
+
+    /// What Return does in the floating pad: Shift-Return's `lineBreakEdit`,
+    /// also from the rest of a list item after a Shift-Return, where the
+    /// next item follows the item those lines belong to.
+    static func returnEdit(in text: String, selection: NSRange) -> (range: NSRange, replacement: String, caret: Int) {
+        let whole = text as NSString
+        let location = min(selection.location, whole.length)
+        let line = whole.lineRange(for: NSRange(location: location, length: 0))
+        var start = line.location
+        while start > 0 {
+            var previousStart = 0
+            var contentsEnd = 0
+            whole.getLineStart(&previousStart, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: start - 1, length: 0))
+            guard endsInSoftBreak(whole.substring(with: NSRange(location: previousStart, length: contentsEnd - previousStart))) else { break }
+            start = previousStart
+        }
+        guard start != line.location, selection.length == 0 else { return lineBreakEdit(in: text, selection: selection) }
+        var contentsEnd = 0
+        whole.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+        let item = whole.substring(with: NSRange(location: start, length: contentsEnd - start))
+        let edit = lineBreakEdit(in: item, selection: NSRange(location: (item as NSString).length, length: 0))
+        guard edit.replacement.hasPrefix("\n"), edit.replacement != "\n" else { return lineBreakEdit(in: text, selection: selection) }
+        return (NSRange(location: location, length: 0), edit.replacement, location + (edit.replacement as NSString).length)
+    }
+
+    /// Whether the line starting at `lineStart` sits in a code block.
+    static func isInCodeBlock(_ text: NSString, at lineStart: Int) -> Bool {
+        guard text.range(of: "```").location != NSNotFound || text.range(of: "~~~").location != NSNotFound else { return false }
+        return sourceLines(of: text).first { NSLocationInRange(lineStart, $0.content) || $0.content.location == lineStart }?.isCode ?? false
+    }
+
+    /// How far a line is indented, a tab counting as four spaces.
+    private static func indentWidth(_ line: String) -> Int {
+        var width = 0
+        for character in line {
+            if character == " " { width += 1 } else if character == "\t" { width += 4 } else { break }
+        }
+        return width
+    }
+
+    /// Headings and list items that have something under them to fold: a
+    /// heading folds its section, up to the next heading of its level or
+    /// above; a list item folds the lines indented under it.
+    static func foldables(in text: NSString) -> [ScratchpadFoldable] {
+        guard text.length > 0 else { return [] }
+        let lines = sourceLines(of: text)
+        var result: [ScratchpadFoldable] = []
+        func level(_ line: SourceLine) -> Int? {
+            guard !line.isCode, let match = headingLine.firstMatch(in: line.text, range: NSRange(location: 0, length: (line.text as NSString).length))
+            else { return nil }
+            return match.range(at: 1).length
+        }
+        for (index, line) in lines.enumerated() where !line.isCode && !line.isBlank {
+            let marker = line.text.hasSuffix(foldSuffix)
+                ? NSRange(location: NSMaxRange(line.content) - (foldSuffix as NSString).length, length: (foldSuffix as NSString).length)
+                : nil
+            var last: Int?
+            if let headingLevel = level(line) {
+                var next = index + 1
+                while next < lines.count, (level(lines[next]) ?? Int.max) > headingLevel {
+                    if !lines[next].isBlank { last = next }
+                    next += 1
+                }
+            } else if listItemLine.firstMatch(in: line.text, range: NSRange(location: 0, length: (line.text as NSString).length)) != nil {
+                let indent = indentWidth(line.text)
+                var next = index + 1
+                // An indented empty line is the item's own, ready to write
+                // in: an open item with nothing in it yet keeps it.
+                while next < lines.count, indentWidth(lines[next].text) > indent {
+                    // The rest of a line after a Shift-Return is the same
+                    // item, not a child to fold.
+                    if !endsInSoftBreak(lines[next - 1].text) { last = next }
+                    next += 1
+                }
+            }
+            guard let last else { continue }
+            let bodyStart = NSMaxRange(line.content)
+            result.append(ScratchpadFoldable(line: line.content, marker: marker,
+                                             body: NSRange(location: bodyStart, length: NSMaxRange(lines[last].content) - bodyStart)))
+        }
+        return result
+    }
+
+    /// Moves whole lines: the lines `block` touches go before the line that
+    /// starts at `target` (or to the end), as one replace of the span between.
+    /// Nil when that leaves the text as it is. `moved` is where the block's
+    /// first line starts afterwards. `leaving` is a line put where the block
+    /// was: the empty line an open item keeps when all it held moves out.
+    static func moveLinesEdit(in text: String, block: NSRange, to target: Int, indentedBy indent: String? = nil,
+                              leaving: String? = nil) -> (range: NSRange, replacement: String, moved: Int)? {
+        let whole = text as NSString
+        guard block.location >= 0, NSMaxRange(block) <= whole.length, target >= 0, target <= whole.length else { return nil }
+        var lines = text.components(separatedBy: "\n")
+        func lineIndex(at offset: Int) -> Int {
+            whole.substring(to: min(offset, whole.length)).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+        }
+        let first = lineIndex(at: block.location)
+        let last = lineIndex(at: max(block.location, NSMaxRange(block) - (block.length > 0 ? 1 : 0)))
+        // A text ending in a line break ends in an empty line; the end of
+        // the text is before it, so moved lines never trail it.
+        let endsWithBreak = text.hasSuffix("\n")
+        var destination = target >= whole.length && !endsWithBreak ? lines.count : lineIndex(at: target)
+        if endsWithBreak, destination >= lines.count - 1 { destination = lines.count - 1 }
+        guard destination < first || destination > last + 1 else { return nil }
+        var moving = Array(lines[first...last])
+        // Dropped onto an item: the lines nest under it, their own
+        // indentation kept relative to each other.
+        if let indent {
+            let common = moving.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                .map { $0.prefix { $0 == " " || $0 == "\t" }.count }.min() ?? 0
+            moving = moving.map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? $0 : indent + String($0.dropFirst(common)) }
+        }
+        lines.removeSubrange(first...last)
+        if destination > last { destination -= moving.count }
+        if let leaving {
+            lines.insert(leaving, at: first)
+            if destination >= first { destination += 1 }
+        }
+        lines.insert(contentsOf: moving, at: destination)
+        let result = lines.joined(separator: "\n") as NSString
+        guard result as String != text else { return nil }
+        var prefix = 0
+        let shorter = min(whole.length, result.length)
+        while prefix < shorter, whole.character(at: prefix) == result.character(at: prefix) { prefix += 1 }
+        var suffix = 0
+        while suffix < shorter - prefix,
+              whole.character(at: whole.length - 1 - suffix) == result.character(at: result.length - 1 - suffix) { suffix += 1 }
+        let range = NSRange(location: prefix, length: whole.length - prefix - suffix)
+        let replacement = result.substring(with: NSRange(location: prefix, length: result.length - prefix - suffix))
+        let moved = lines[..<destination].reduce(0) { $0 + ($1 as NSString).length + 1 }
+        return (range, replacement, moved)
+    }
+
+    /// Consecutive task lines (`- [ ] a`, `* [x] b`) outside code blocks, as
+    /// the editor draws them: boxes in place of their markers, and a fold.
+    static func checklists(in text: NSString) -> [ScratchpadChecklist] {
+        guard text.range(of: "[").location != NSNotFound else { return [] }
+        var result: [ScratchpadChecklist] = []
+        var items: [ScratchpadChecklist.Item] = []
+        var fold: NSRange?
+        var pendingFold: NSRange?
+        var inFence = false
+        var location = 0
+        var runEnd = 0
+        var previousSoftBreak = false
+        func finish() {
+            if !items.isEmpty { result.append(ScratchpadChecklist(items: items, foldLine: fold, end: runEnd, text: text)) }
+            items = []
+            fold = nil
+        }
+        while location < text.length {
+            var lineEnd = 0
+            var contentsEnd = 0
+            text.getLineStart(nil, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+            let content = NSRange(location: location, length: contentsEnd - location)
+            let line = text.substring(with: content)
+            let whole = NSRange(location: 0, length: content.length)
+            if codeFenceLine.firstMatch(in: line, range: whole) != nil {
+                inFence.toggle()
+                finish()
+                pendingFold = nil
+            } else if !inFence, let match = checklistItemLine.firstMatch(in: line, range: whole) {
+                if items.isEmpty { fold = pendingFold }
+                pendingFold = nil
+                let marker = match.range(at: 1)
+                let space = match.range(at: 3)
+                let hidden = NSRange(location: content.location + marker.location,
+                                     length: marker.length + (space.location == NSNotFound ? 0 : space.length))
+                let box = content.location + (line as NSString).range(of: "[", range: marker).location
+                let mark = match.range(at: 2)
+                let checked = mark.location != NSNotFound && (line as NSString).substring(with: mark) != " "
+                items.append(.init(line: content, marker: hidden, box: box, checked: checked))
+                runEnd = NSMaxRange(content)
+            } else if !inFence, !items.isEmpty, previousSoftBreak, line.hasPrefix(" ") || line.hasPrefix("\t") {
+                // The rest of an item, after a Shift-Return.
+                runEnd = NSMaxRange(content)
+            } else {
+                finish()
+                pendingFold = !inFence && checklistFoldLine.firstMatch(in: line, range: whole) != nil
+                    ? NSRange(location: location, length: lineEnd - location) : nil
+            }
+            previousSoftBreak = endsInSoftBreak(line)
+            location = lineEnd
+        }
+        finish()
+        return result
+    }
+
     private static let listMarker = try? NSRegularExpression(
         pattern: #"^([ \t]*(?:>[ \t]*)*)([-*+]|\d+[.)])([ \t]+)(\[[ xX]?\](?:[ \t]+|$))?"#)
 
@@ -517,10 +819,223 @@ enum ScratchpadSupport {
         let used = Set(existingNames)
         let firstName = "\(safeBase) 1"
         guard used.contains(safeBase) || used.contains(firstName) else { return firstName }
-        for number in 2...ScratchpadDocument.maximumPadCount where !used.contains("\(safeBase) \(number)") {
+        for number in 2...(existingNames.count + 1) where !used.contains("\(safeBase) \(number)") {
             return "\(safeBase) \(number)"
         }
         return "\(safeBase) \(existingNames.count + 1)"
+    }
+
+    /// What the floating pad calls a pad in its title and its list: the name
+    /// someone gave it, or else its first line of text, as Raycast's notes
+    /// are titled. A pad still under its numbered default name has nothing
+    /// better to show until it holds text.
+    static func displayTitle(of pad: ScratchpadPad, defaultName: String) -> String {
+        guard isGeneratedName(pad.name, defaultName: defaultName) else { return pad.name }
+        return firstLine(of: pad.text) ?? pad.name
+    }
+
+    static func isGeneratedName(_ name: String, defaultName: String) -> Bool {
+        let base = sanitizedPadName(defaultName)
+        let safeBase = base.isEmpty ? "Scratchpad" : base
+        if name == safeBase { return true }
+        guard name.hasPrefix(safeBase + " ") else { return false }
+        let number = name.dropFirst(safeBase.count + 1)
+        return !number.isEmpty && number.allSatisfy(\.isNumber)
+    }
+
+    /// The first line that has words in it, without the Markdown marks a
+    /// line can open with or the ones around emphasis. Pictures are skipped.
+    static func firstLine(of text: String) -> String? {
+        for line in withoutImages(text).split(whereSeparator: \.isNewline) {
+            let title = String(line)
+                .replacingOccurrences(of: #"^\s*((#{1,6}|[-*+]|>|\d+[.)])\s+)*(\[[ xX]\]\s+)?"#,
+                                      with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(\*\*|__|~~|`)"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { return String(title.prefix(120)) }
+        }
+        return nil
+    }
+
+    /// The heading level (1-6) of the line `firstLine` titles a pad with,
+    /// so the list can show its # marks; 0 when it is not a heading.
+    static func firstLineHeadingLevel(of text: String) -> Int {
+        for line in withoutImages(text).split(whereSeparator: \.isNewline) {
+            guard firstLine(of: String(line)) != nil else { continue }
+            guard let marks = line.range(of: #"^\s*#{1,6}\s+"#, options: .regularExpression) else { return 0 }
+            return line[marks].filter { $0 == "#" }.count
+        }
+        return 0
+    }
+
+    /// Pictures are not words.
+    static func wordCount(_ text: String) -> Int {
+        let words = withoutImages(text)
+        var count = 0
+        words.enumerateSubstrings(in: words.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in
+            count += 1
+        }
+        return count
+    }
+
+    // MARK: - Pictures
+
+    /// A picture in a pad is Markdown pointing at the picture's own file,
+    /// where it already lives: `![<file name>](</full/path/to/file.png>)`.
+    /// Nothing is copied, so the path in the text is the real file (an LLM
+    /// reading the pad can open it). Only a pasted picture with no file of
+    /// its own is written to the app's folder, and linked the same way.
+    /// Pictures show folded to a one-line chip; ` "expanded"` after the path
+    /// shows the picture itself. Older pads point at `vorssaint-image:<UUID>.<ext>`
+    /// in the app's folder, which still draw.
+    static let imageScheme = "vorssaint-image"
+    static let expandedMarker = "expanded"
+    static let imageFileExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "tiff", "tif", "webp", "bmp"]
+    private static let imageReference = try! NSRegularExpression(
+        pattern: #"!\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s()<>\n]+))(?: "(expanded)")?\)"#)
+
+    /// Only names the store itself writes, so a name in the text can never
+    /// reach outside its folder.
+    static func isImageFileName(_ name: String) -> Bool {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 2 && UUID(uuidString: String(parts[0])) != nil
+            && imageFileExtensions.contains(parts[1].lowercased())
+    }
+
+    enum ImageLocation: Equatable {
+        /// A file in the app's own picture folder, by name (older pads).
+        case stored(String)
+        /// A picture file anywhere on the Mac, by its full path.
+        case file(String)
+    }
+
+    struct ImageReference {
+        let range: NSRange
+        let location: ImageLocation
+        /// The destination as the Markdown spells it, without a fold mark.
+        let destination: String
+        /// The name it is shown under: the original file's.
+        let title: String
+        let collapsed: Bool
+
+        /// The same Markdown with the picture folded the other way.
+        var toggledMarkdown: String {
+            ScratchpadSupport.imageMarkdown(title: title, destination: destination, expanded: collapsed)
+        }
+    }
+
+    static func imageMarkdown(title: String, destination: String, expanded: Bool) -> String {
+        let link = destination.contains(where: { $0 == " " || $0 == "(" || $0 == ")" }) ? "<\(destination)>" : destination
+        return "![\(imageTitle(title))](\(link)\(expanded ? " \"\(expandedMarker)\"" : ""))"
+    }
+
+    /// Markdown for a picture file where it lies, folded.
+    static func imageMarkdown(forFile path: String, title: String? = nil) -> String {
+        imageMarkdown(title: title ?? (path as NSString).lastPathComponent, destination: path, expanded: false)
+    }
+
+    /// Where a destination in the text points, if it is a picture the pad
+    /// can draw: a stored name, a full path or a `file://` URL to a picture.
+    static func imageLocation(of destination: String) -> ImageLocation? {
+        if destination.hasPrefix(imageScheme + ":") {
+            let name = String(destination.dropFirst(imageScheme.count + 1).split(separator: "#").first ?? "")
+            return isImageFileName(name) ? .stored(name) : nil
+        }
+        var path = destination
+        if destination.hasPrefix("file://") {
+            guard let url = URL(string: destination), url.isFileURL else { return nil }
+            path = url.path
+        } else if destination.hasPrefix("~/") {
+            path = (destination as NSString).expandingTildeInPath
+        }
+        guard path.hasPrefix("/"),
+              imageFileExtensions.contains((path as NSString).pathExtension.lowercased()) else { return nil }
+        return .file(path)
+    }
+
+    static func imageReferences(in text: NSString) -> [ImageReference] {
+        guard text.range(of: "![").location != NSNotFound else { return [] }
+        return imageReference.matches(in: text as String, range: NSRange(location: 0, length: text.length)).compactMap { match in
+            let angled = match.range(at: 2)
+            var destination = text.substring(with: angled.location != NSNotFound ? angled : match.range(at: 3))
+            guard let location = imageLocation(of: destination) else { return nil }
+            if case .stored(let name) = location { destination = "\(imageScheme):\(name)" }
+            let alt = text.substring(with: match.range(at: 1))
+            let fileName: String
+            switch location {
+            case .stored(let name): fileName = name
+            case .file(let path): fileName = (path as NSString).lastPathComponent
+            }
+            return ImageReference(range: match.range, location: location, destination: destination,
+                                  title: alt.isEmpty || alt == "image" ? fileName : alt,
+                                  collapsed: match.range(at: 4).location == NSNotFound)
+        }
+    }
+
+    /// A file name fit for the Markdown's brackets.
+    static func imageTitle(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: #"[\[\]\n\r]"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "Image" : String(cleaned.prefix(80))
+    }
+
+    static func withoutImages(_ text: String) -> String {
+        let references = imageReferences(in: text as NSString)
+        guard !references.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for reference in references.reversed() { result.replaceCharacters(in: reference.range, with: "") }
+        return result as String
+    }
+
+    /// The formatted reading parses the text with Foundation, which cannot
+    /// take a path with spaces. Each picture is respelled as a URL it can:
+    /// `file://` or the stored scheme, with `#collapsed` while folded.
+    static func previewSafeImages(_ text: String) -> String {
+        let references = imageReferences(in: text as NSString)
+        guard !references.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for reference in references.reversed() {
+            let url: String
+            switch reference.location {
+            case .stored(let name): url = "\(imageScheme):\(name)"
+            case .file(let path): url = URL(fileURLWithPath: path).absoluteString
+            }
+            // Hard breaks around the picture, so it never runs into the
+            // lines beside it. Spaces at a line's end only: the lines stay
+            // where they were, and the task boxes with them.
+            let source = text as NSString
+            let end = NSMaxRange(reference.range)
+            let breakAfter = end < source.length && source.character(at: end) == 10
+                && end + 1 < source.length && source.character(at: end + 1) != 10
+            let start = reference.range.location
+            let breakBefore = start > 1 && source.character(at: start - 1) == 10 && source.character(at: start - 2) != 10
+            result.replaceCharacters(in: reference.range,
+                                     with: "![\(reference.title)](\(url)\(reference.collapsed ? "#collapsed" : ""))\(breakAfter ? "  " : "")")
+            if breakBefore { result.insert("  ", at: start - 1) }
+        }
+        return result as String
+    }
+
+    /// The pads the list shows for a search: matched on title, name and
+    /// text, most recently edited first. Pads never edited keep their order
+    /// after the rest.
+    static func browseResults(_ pads: [ScratchpadPad], query: String, defaultName: String) -> [ScratchpadPad] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = needle.isEmpty ? pads : pads.filter {
+            displayTitle(of: $0, defaultName: defaultName).localizedStandardContains(needle)
+                || $0.name.localizedStandardContains(needle)
+                || $0.text.localizedStandardContains(needle)
+        }
+        // Pinned pads first, each group newest first.
+        return matching.enumerated().sorted { first, second in
+            if first.element.isPinned != second.element.isPinned { return first.element.isPinned }
+            switch (first.element.modifiedAt, second.element.modifiedAt) {
+            case let (one?, two?) where one != two: return one > two
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return first.offset < second.offset
+            }
+        }.map(\.element)
     }
 
     static func requiresCloseConfirmation(_ pad: ScratchpadPad) -> Bool {
@@ -554,6 +1069,12 @@ enum ScratchpadSupport {
 enum ScratchpadMark: String, CaseIterable {
     case bold, italic, strikethrough, heading, bullet
     case numbered, quote, code, link
+    /// Only the floating pad's capsule offers these, from its menus.
+    case heading1, heading2, heading3, codeBlock, task
+
+    /// The island's row, unchanged.
+    static let islandRow: [ScratchpadMark] = [.bold, .italic, .strikethrough, .heading, .bullet,
+                                              .numbered, .quote, .code, .link]
 
     /// Inline marks wrap the selection.
     var wrap: String? {
@@ -562,7 +1083,8 @@ enum ScratchpadMark: String, CaseIterable {
         case .italic: return "*"
         case .strikethrough: return "~~"
         case .code: return "`"
-        case .heading, .bullet, .numbered, .quote, .link: return nil
+        case .heading, .bullet, .numbered, .quote, .link,
+             .heading1, .heading2, .heading3, .codeBlock, .task: return nil
         }
     }
 
@@ -576,7 +1098,11 @@ enum ScratchpadMark: String, CaseIterable {
         case .bullet: return ["- "]
         case .numbered: return ["1. "]
         case .quote: return ["> "]
-        case .bold, .italic, .strikethrough, .code, .link: return []
+        case .heading1: return ["# "]
+        case .heading2: return ["## "]
+        case .heading3: return ["### "]
+        case .task: return ["- [ ] "]
+        case .bold, .italic, .strikethrough, .code, .link, .codeBlock: return []
         }
     }
 
@@ -585,7 +1111,8 @@ enum ScratchpadMark: String, CaseIterable {
     var isNumbered: Bool { self == .numbered }
 
     /// A letter drawn in place of the symbol, where one says the thing better.
-    var glyph: String? { self == .heading ? "H" : nil }
+    /// None now: Marcus wants SF Symbols throughout.
+    var glyph: String? { nil }
 
     var symbol: String {
         switch self {
@@ -601,6 +1128,11 @@ enum ScratchpadMark: String, CaseIterable {
         case .quote: return "text.quote"
         case .code: return "chevron.left.slash.chevron.right"
         case .link: return "link"
+        case .heading1: return "1.square"
+        case .heading2: return "2.square"
+        case .heading3: return "3.square"
+        case .codeBlock: return "curlybraces.square"
+        case .task: return "checklist"
         }
     }
 }
@@ -627,6 +1159,9 @@ extension ScratchpadSupport {
         var safe = NSRange(location: location, length: length)
         if mark == .link {
             return linkEdit(in: ns, selection: safe)
+        }
+        if mark == .codeBlock {
+            return codeBlockEdit(in: ns, selection: safe)
         }
         // A drag across words picks up the space after them, and Markdown will
         // not close a mark against a space, so "**word **" would never render.
@@ -941,7 +1476,31 @@ extension ScratchpadSupport {
     /// A line already carrying a line mark has it replaced rather than
     /// stacked, whichever mark it was: a heading cannot grow into "# ## text",
     /// and asking a bullet for a heading gives a heading, not "# - text".
+    /// Fences around the lines the selection touches, on lines of their
+    /// own; an empty line gets the caret between them. Fences already round
+    /// the lines come off again.
+    private static func codeBlockEdit(in ns: NSString, selection: NSRange) -> ScratchpadMarkEdit {
+        let lineRange = ns.lineRange(for: selection)
+        let block = ns.substring(with: lineRange)
+        let terminator = block.hasSuffix("\n") ? "\n" : ""
+        let body = terminator.isEmpty ? block : String(block.dropLast())
+        let lines = body.components(separatedBy: "\n")
+        if lines.count >= 2, lines.first?.hasPrefix("```") == true, lines.last == "```" {
+            let inner = lines.dropFirst().dropLast().joined(separator: "\n")
+            let replacement = inner + terminator
+            return ScratchpadMarkEdit(range: lineRange, replacement: replacement,
+                                      selection: NSRange(location: lineRange.location, length: (inner as NSString).length))
+        }
+        let replacement = "```\n" + body + "\n```" + terminator
+        let innerStart = lineRange.location + 4
+        return ScratchpadMarkEdit(range: lineRange, replacement: replacement,
+                                  selection: NSRange(location: innerStart, length: (body as NSString).length))
+    }
+
     private static func strippingLineMark(from line: String) -> String {
+        for box in ["- [ ] ", "- [x] ", "- [X] "] where line.hasPrefix(box) {
+            return String(line.dropFirst(box.count))
+        }
         let hashes = line.prefix(while: { $0 == "#" })
         if !hashes.isEmpty, hashes.count <= 6, line.dropFirst(hashes.count).hasPrefix(" ") {
             return String(line.dropFirst(hashes.count + 1))
@@ -960,5 +1519,177 @@ extension ScratchpadSupport {
         let digits = line.prefix(while: { $0.isNumber })
         guard !digits.isEmpty, line.dropFirst(digits.count).hasPrefix(". ") else { return nil }
         return String(line.prefix(digits.count + 2))
+    }
+}
+
+/// A run of task lines in the pad's text, as the editor draws it: each item's
+/// `- [ ] ` marker hidden behind a checkbox, and the whole run foldable to one
+/// chip by a `<!-- folded -->` line right above it.
+struct ScratchpadChecklist: Equatable {
+    struct Item: Equatable {
+        /// The item's line, without its line break.
+        let line: NSRange
+        /// From the bullet through the box and the space after it.
+        let marker: NSRange
+        /// Where its `[` sits.
+        let box: Int
+        let checked: Bool
+
+        /// The item's own words, after the marker.
+        var text: NSRange { NSRange(location: NSMaxRange(marker), length: NSMaxRange(line) - NSMaxRange(marker)) }
+    }
+
+    let items: [Item]
+    /// The fold line with its line break, while folded.
+    let foldLine: NSRange?
+    /// The first item's words, or empty.
+    let title: String
+    /// Where its last line ends: the last item's, or the rest of it after a
+    /// Shift-Return.
+    let end: Int
+
+    init(items: [Item], foldLine: NSRange?, end: Int? = nil, text: NSString) {
+        self.items = items
+        self.foldLine = foldLine
+        self.end = max(end ?? 0, items.last.map { NSMaxRange($0.line) } ?? 0)
+        let first = items.first.map { text.substring(with: $0.text) } ?? ""
+        title = (first.hasSuffix(ScratchpadSupport.foldSuffix) ? String(first.dropLast(ScratchpadSupport.foldSuffix.count)) : first)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    var folded: Bool { foldLine != nil }
+    var done: Int { items.filter(\.checked).count }
+
+    /// What a folded checklist hides behind its chip: the fold line through
+    /// the last item's words.
+    var foldedRange: NSRange {
+        let start = foldLine?.location ?? items[0].line.location
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Folds it (a fold line goes in above the first item) or unfolds it.
+    var foldEdit: (range: NSRange, replacement: String) {
+        if let foldLine { return (foldLine, "") }
+        return (NSRange(location: items[0].line.location, length: 0), ScratchpadSupport.checklistFoldMarker + "\n")
+    }
+}
+
+/// A heading or list item with lines under it, which the editor can fold:
+/// ` <!-- folded -->` at the end of its line hides them.
+struct ScratchpadFoldable: Equatable {
+    /// Its own line, without the line break.
+    let line: NSRange
+    /// The fold mark ending the line, while folded.
+    let marker: NSRange?
+    /// From its line's end (the break) through the last line under it.
+    let body: NSRange
+
+    var folded: Bool { marker != nil }
+
+    /// What a fold hides: the mark through the last line under it.
+    var hiddenRange: NSRange {
+        let start = marker?.location ?? body.location
+        return NSRange(location: start, length: NSMaxRange(body) - start)
+    }
+
+    /// The line and everything under it.
+    var blockRange: NSRange { NSRange(location: line.location, length: NSMaxRange(body) - line.location) }
+
+    var foldEdit: (range: NSRange, replacement: String) {
+        if let marker { return (marker, "") }
+        return (NSRange(location: NSMaxRange(line), length: 0), ScratchpadSupport.foldSuffix)
+    }
+}
+
+/// Where a pad was left: its selection and the row at the top of the view,
+/// so the pad opens there again, after a restart too. Offsets are UTF-16, as
+/// the text view counts them.
+struct ScratchpadPosition: Codable, Equatable {
+    var selection: Int
+    var length: Int
+    /// The first character of the row at the top of the view, and how far
+    /// below that row's top the view starts.
+    var top: Int
+    var topOffset: Double
+
+    /// The same spot in a text `textLength` long, which an edit from outside
+    /// may have shortened since.
+    func clamped(toLength textLength: Int) -> ScratchpadPosition {
+        let start = min(max(0, selection), textLength)
+        return ScratchpadPosition(selection: start, length: min(max(0, length), textLength - start),
+                                  top: min(max(0, top), textLength),
+                                  topOffset: topOffset.isFinite ? max(0, topOffset) : 0)
+    }
+
+    /// By pad id. Anything unreadable reads as no positions at all.
+    static func decoded(_ data: Data?) -> [String: ScratchpadPosition] {
+        guard let data, let positions = try? JSONDecoder().decode([String: ScratchpadPosition].self, from: data)
+        else { return [:] }
+        return positions
+    }
+
+    /// Only the pads in `ids` keep theirs: a closed pad's spot goes with it.
+    static func encoded(_ positions: [String: ScratchpadPosition], keeping ids: [UUID]) -> Data? {
+        let live = Set(ids.map(\.uuidString))
+        return try? JSONEncoder().encode(positions.filter { live.contains($0.key) })
+    }
+}
+
+/// Text taken out of a pad (the pad closed or emptied, a picture deleted, a
+/// big cut), kept so it can be put back after the undo history is gone.
+struct ScratchpadDeletedText: Codable, Equatable, Identifiable {
+    let id: UUID
+    var name: String
+    var text: String
+    var deletedAt: Date
+}
+
+/// How long deleted scratchpad content stays recoverable. Pasted pictures
+/// are files whose paths may already sit in a message sent elsewhere, so a
+/// picture no pad points at any more stays on disk for the same time.
+enum ScratchpadRecovery {
+    static let keepFor: TimeInterval = 30 * 86_400
+    static let maximumCount = 50
+    /// One edit taking out this many characters keeps a copy of the text.
+    static let bigCut = 80
+
+    /// Whether an edit from `old` to `new` lost enough to keep `old`: the
+    /// pad emptied, a picture gone, or a big cut. Typing and small deletes
+    /// never count, and neither does anything that grew the text.
+    static func shouldKeep(old: String, new: String) -> Bool {
+        let oldLength = (old as NSString).length, newLength = (new as NSString).length
+        guard newLength < oldLength,
+              !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if new.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if oldLength - newLength >= bigCut { return true }
+        let oldPictures = ScratchpadSupport.imageReferences(in: old as NSString).count
+        return oldPictures > 0 && ScratchpadSupport.imageReferences(in: new as NSString).count < oldPictures
+    }
+
+    /// Newest first, nothing older than `keepFor`, at most `maximumCount`.
+    static func pruned(_ entries: [ScratchpadDeletedText], now: Date) -> [ScratchpadDeletedText] {
+        Array(entries.filter { now.timeIntervalSince($0.deletedAt) < keepFor }
+            .sorted { $0.deletedAt > $1.deletedAt }
+            .prefix(maximumCount))
+    }
+
+    /// Adds `entry` on top. The same text deleted again only moves up.
+    static func adding(_ entry: ScratchpadDeletedText, to entries: [ScratchpadDeletedText],
+                       now: Date) -> [ScratchpadDeletedText] {
+        pruned([entry] + entries.filter { $0.text != entry.text }, now: now)
+    }
+
+    /// Which stored picture files to delete: those no pad has pointed at for
+    /// `keepFor`. `released` holds when each file was first seen unused; the
+    /// returned map is the one to keep for next time.
+    static func pictureTidy(files: [String], kept: Set<String>, released: [String: Date],
+                            now: Date) -> (delete: [String], released: [String: Date]) {
+        var next: [String: Date] = [:]
+        var delete: [String] = []
+        for file in files where !kept.contains(file) {
+            let since = released[file] ?? now
+            if now.timeIntervalSince(since) >= keepFor { delete.append(file) } else { next[file] = since }
+        }
+        return (delete, next)
     }
 }

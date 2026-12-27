@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Vorssaint
+
+import CoreAudio
+import CoreGraphics
+import Foundation
+
+/// Explain recording: sentences from timed words, which frames are kept,
+/// and the Markdown that gets pasted.
+enum ExplainTests {
+    typealias Frame = ExplainSupport.Frame
+
+    static func screen(_ value: UInt8) -> [UInt8] {
+        [UInt8](repeating: value, count: ExplainSupport.signatureSize.width * ExplainSupport.signatureSize.height)
+    }
+
+    static func run(_ suite: TestSuite) {
+        let words: [ExplainSupport.Word] = [
+            .init(start: 0.0, end: 0.3, text: "So"),
+            .init(start: 0.3, end: 0.6, text: " open"),
+            .init(start: 0.6, end: 1.0, text: " this."),
+            .init(start: 1.2, end: 1.5, text: " Then"),
+            .init(start: 1.5, end: 1.9, text: " click"),
+            .init(start: 4.0, end: 4.4, text: " Fix"),
+            .init(start: 4.4, end: 4.8, text: " it?"),
+        ]
+        let sentences = ExplainSupport.sentences(from: words)
+        suite.expect(sentences.map(\.text) == ["So open this.", "Then click", "Fix it?"],
+                     "words split at full stops and at long pauses")
+        suite.expect(sentences.first?.start == 0 && sentences.first?.end == 1.0,
+                     "a sentence keeps its first word's start and last word's end")
+
+        // Same screen, pointer still: one frame per sentence, no repeats.
+        let still = (0..<10).map { Frame(time: Double($0) * 0.5, pointer: CGPoint(x: 100, y: 100),
+                                         isClick: false, signature: screen(40)) }
+        let stillEntries = ExplainSupport.entries(frames: still, segments: sentences)
+        let stillFrames = stillEntries.filter { if case .frame = $0 { return true }; return false }
+        suite.expect(stillFrames.count == 1, "an unchanged screen with a still pointer is shown once")
+        suite.expect(stillEntries.first.map { if case .speech = $0 { return true }; return false } == true,
+                     "the text comes before its frame")
+
+        // A click in the second sentence is kept, and a new screen after it.
+        var moving = still
+        moving[3] = Frame(time: 1.5, pointer: CGPoint(x: 400, y: 300), isClick: true, signature: screen(40))
+        for index in 4..<10 { moving[index].signature = screen(200) }
+        let movingEntries = ExplainSupport.entries(frames: moving, segments: sentences)
+        let kept = movingEntries.compactMap { entry -> Int? in
+            if case .frame(let index) = entry { return index }
+            return nil
+        }
+        suite.expect(kept.contains(3), "a click is always kept")
+        suite.expect(kept.contains { $0 >= 4 }, "a new screen is kept")
+        suite.expect(kept == kept.sorted(), "frames stay in time order")
+
+        // No speech: first frame plus changes.
+        let silent = ExplainSupport.entries(frames: moving, segments: [])
+        suite.expect(silent.count >= 2 && silent.count < moving.count, "without speech only changes are kept")
+
+        // The pointer moving over one screen is followed, but not faster than
+        // the spacing allows.
+        let pointing = (0..<10).map { Frame(time: Double($0) * 0.2, pointer: CGPoint(x: 100 + Double($0) * 100, y: 100),
+                                            isClick: false, signature: screen(40)) }
+        let pointed = ExplainSupport.entries(frames: pointing, segments: [])
+        suite.expect(pointed.count == 4, "a moving pointer gets a frame every half second without speech")
+        let pointedInSentence = ExplainSupport.entries(frames: pointing, segments: [sentences[0]])
+            .filter { if case .frame = $0 { return true }; return false }
+        suite.expect(pointedInSentence.count >= 3, "a moving pointer gets frames while a sentence is said")
+
+        // Capped.
+        var many: [Frame] = []
+        for index in 0..<200 {
+            let shade: UInt8 = index % 2 == 0 ? 0 : 255
+            let pointer = CGPoint(x: Double(index) * 100, y: 0)
+            many.append(Frame(time: Double(index), pointer: pointer, isClick: index % 50 == 0,
+                              signature: screen(shade)))
+        }
+        let manyFrames = ExplainSupport.entries(frames: many, segments: []).count
+        suite.expect(manyFrames <= ExplainSupport.maximumFrames, "frames are capped")
+
+        let markdown = ExplainSupport.markdown(entries: movingEntries, frames: moving, duration: 65,
+                                               framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(markdown.hasPrefix("Screen recording with my voice, 1:05 long."), "the header gives the length")
+        suite.expect(markdown.contains("[0:00] So open this.") && markdown.contains("![0:01 click](/x/3.jpg)"),
+                     "sentences are timed and clicks are labelled")
+        // App, window and page changes become headings before the frame that shows them.
+        let ghost = ExplainSupport.Place(app: "Ghost", window: "Explain", url: nil)
+        let chrome = ExplainSupport.Place(app: "Google Chrome", window: "Pricing", url: "https://example.com/pricing")
+        let docs = ExplainSupport.Place(app: "Google Chrome", window: "Docs", url: "https://example.com/docs")
+        let places: [ExplainSupport.PlaceChange] = [
+            .init(time: 0, place: ghost), .init(time: 1.4, place: chrome),
+            .init(time: 1.45, place: docs), .init(time: 1.48, place: chrome),
+        ]
+        let placed = ExplainSupport.withPlaces(movingEntries, frames: moving, places: places)
+        suite.expect(placed.first == .place(places[0]), "the starting place comes first")
+        let headings = placed.compactMap { entry -> ExplainSupport.Place? in
+            if case .place(let change) = entry { return change.place }
+            return nil
+        }
+        suite.expect(headings == [ghost, chrome], "quick switches with no frame between collapse into the latest")
+        if let heading = placed.firstIndex(of: .place(places[3])) {
+            let next = placed[(heading + 1)...].first { if case .frame = $0 { return true }; return false }
+            suite.expect(next == .frame(index: 3), "a change sits right before the frame taken after it")
+        } else {
+            suite.expect(false, "a change sits right before the frame taken after it")
+        }
+        let clicks = [ExplainSupport.ClickTarget(time: 1.6, description: "button “Buy”", app: "Google Chrome"),
+                      ExplainSupport.ClickTarget(time: 1.55, description: "Dock item “Safari”", app: "Dock")]
+        suite.expect(ExplainSupport.clickTarget(for: moving[3], in: clicks)?.description == "Dock item “Safari”",
+                     "a click frame takes the nearest read click")
+        suite.expect(ExplainSupport.clickTarget(for: moving[2], in: clicks) == nil, "only click frames name a click")
+
+        // A mic sending only digital silence (Booth Mic switched off) is told apart from a quiet room.
+        suite.expect(!ExplainSupport.isAboveSilence(peakDecibels: -160) && !ExplainSupport.isAboveSilence(peakDecibels: -120),
+                     "digital silence counts as no sound")
+        suite.expect(ExplainSupport.isAboveSilence(peakDecibels: -60), "room noise counts as sound")
+        suite.expect(ExplainSupport.silentMicNote("Booth Mic").contains("“Booth Mic”")
+                        && ExplainSupport.silentMicWarning(nil) == "No sound is coming from the microphone.",
+                     "the silent-mic note names the mic")
+        let contextText = ExplainSupport.markdown(entries: placed, frames: moving, duration: 65,
+                                                  framePath: { "/x/\($0).jpg" }, noSpeechNote: nil,
+                                                  clicks: [clicks[0]], places: places)
+        suite.expect(contextText.contains("In: Ghost — “Explain”")
+                     && contextText.contains("In: Google Chrome — “Pricing” — https://example.com/pricing"),
+                     "place lines name the app, window and page")
+        suite.expect(contextText.contains("![0:01 click](/x/3.jpg)\nClicked: button “Buy”\n"),
+                     "the click line sits under its frame, without the app when it is the one in front")
+        suite.expect(contextText.hasSuffix("Pages I had open:\n- https://example.com/pricing\n- https://example.com/docs\n"),
+                     "visited pages are listed once each at the end")
+        suite.expect(!markdown.contains("In:") && !markdown.contains("Pages I had open"),
+                     "without context the text is as before")
+        // A frame taken after a pen stroke is always kept and labelled.
+        var drawn = still
+        drawn[6].isDrawing = true
+        let drawnEntries = ExplainSupport.entries(frames: drawn, segments: sentences)
+        suite.expect(drawnEntries.contains(.frame(index: 6)), "a drawing frame is always kept")
+        suite.expect(ExplainSupport.silentEntries(frames: drawn).contains(.frame(index: 6)),
+                     "a drawing frame is kept without speech too")
+        let drawnText = ExplainSupport.markdown(entries: drawnEntries, frames: drawn, duration: 5,
+                                                framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(drawnText.contains("![0:03 drawing](/x/6.jpg)") && drawnText.contains(ExplainSupport.drawingHeader),
+                     "drawing frames are labelled and the header explains the red lines")
+        suite.expect(!markdown.contains(ExplainSupport.drawingHeader), "no drawing, no drawing note")
+        // A color picked while talking sits under the picker's click frame,
+        // in place of the loupe's empty "Clicked:" line.
+        suite.expect(ExplainSupport.hex(red: 228 / 255, green: 1, blue: 139 / 255) == "#E4FF8B", "colors are written as hex")
+        var picking = still
+        picking[3] = Frame(time: 1.5, pointer: CGPoint(x: 400, y: 300), isClick: true, signature: screen(40))
+        let loupe = [ExplainSupport.ClickTarget(time: 1.5, description: "vindue", app: ExplainSupport.colorSamplerApp)]
+        let picks = [ExplainSupport.ColorPick(time: 1.6, hex: "#E4FF8B", copied: "#E4FF8B", app: "Aside"),
+                     ExplainSupport.ColorPick(time: 4.3, hex: "#43211A", copied: "rgb(67, 33, 26)", app: "Safari")]
+        let colorPlaces = [ExplainSupport.PlaceChange(time: 0, place: .init(app: "Aside", window: "Hims", url: nil))]
+        let colorEntries = ExplainSupport.withColors(
+            ExplainSupport.withPlaces(ExplainSupport.entries(frames: picking, segments: sentences),
+                                      frames: picking, places: colorPlaces),
+            frames: picking, picks: picks)
+        let colorText = ExplainSupport.markdown(entries: colorEntries, frames: picking, duration: 5,
+                                                framePath: { "/x/\($0).jpg" }, noSpeechNote: nil,
+                                                clicks: loupe, places: colorPlaces)
+        suite.expect(colorText.contains("![0:01 click](/x/3.jpg)\nPicked color: #E4FF8B\n"),
+                     "a picked color sits under the click that picked it (\(colorText))")
+        suite.expect(!colorText.contains("Clicked: vindue"), "the picker's loupe isn't named as a click")
+        suite.expect(colorText.contains("[0:04] Fix it?\n\nPicked color: #43211A (copied as rgb(67, 33, 26)) — in Safari"),
+                     "a pick in another app names it and what was copied (\(colorText))")
+        suite.expect(colorText.contains(ExplainSupport.colorHeader) && !markdown.contains(ExplainSupport.colorHeader),
+                     "the header explains color lines only when there are some")
+        // Another app's notes (Timeline's playhead) sit where they were sent and the header names them.
+        let appNotes = [ExplainSupport.AppNote(time: 0.1, app: "Timeline", text: "“Short 3” v5, paused at 1:23.40"),
+                        ExplainSupport.AppNote(time: 4.3, app: "Timeline", text: "“Short 3” v5, paused at 1:30.00")]
+        let noteEntries = ExplainSupport.withNotes(ExplainSupport.entries(frames: still, segments: sentences),
+                                                   frames: still, notes: appNotes)
+        let noteText = ExplainSupport.markdown(entries: noteEntries, frames: still, duration: 5,
+                                               framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(noteText.contains("Timeline: “Short 3” v5, paused at 1:23.40")
+                     && noteText.contains("[0:04] Fix it?\n\nTimeline: “Short 3” v5, paused at 1:30.00"),
+                     "app notes sit at their moment (\(noteText))")
+        suite.expect(noteText.contains(ExplainSupport.notesHeader(apps: ["Timeline"]))
+                     && ExplainSupport.notesHeader(apps: ["Timeline"]).contains("“Timeline:” lines are what Timeline noted")
+                     && !markdown.contains("noted at that moment"),
+                     "the header explains app notes only when there are some")
+        suite.expect(!ExplainSupport.folderName(for: Date()).contains(" "), "folder names have no spaces")
+        suite.expect(ExplainSupport.frameFileName(index: 3, time: 75.4) == "03-1.15.jpg", "frame files sort by number")
+        suite.expect(ExplainSupport.recordingFileName(folder: "2026-11-27_14.32.05") == "recording-2026-11-27_14.32.05.md", "the recording file is named after the take's date and time")
+        suite.expect(ExplainLanguage.saved("nope") == .english, "an unknown language falls back to English")
+        suite.expect(ExplainPenKey.saved(nil) == .option && ExplainPenKey.saved("nope") == .option,
+                     "the pen key falls back to Option")
+        suite.expect(ExplainPenKey.off.flags == nil && ExplainPenKey.control.flags == .control,
+                     "Off has no pen key; the others hold their own modifier")
+        let d = ExplainPenKey.toggleKeyCode
+        let action = { (code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) in
+            ExplainPenKey.action(code: code, flags: flags, isRepeat: isRepeat, typing: typing)
+        }
+        suite.expect(action(d, .maskShift, false, false) == .toggle, "Shift+D turns the pen on and off")
+        suite.expect(action(d, [], false, false) == .pass, "plain D is an ordinary key, so typing a d doesn't draw")
+        suite.expect(action(d, [.maskShift, .maskAlphaShift], false, false) == .toggle, "Caps Lock doesn't stop Shift+D")
+        suite.expect(action(d, .maskAlphaShift, false, false) == .pass, "Caps Lock alone isn't Shift")
+        suite.expect(action(d, .maskShift, true, false) == .repeatLast, "a held Shift+D doesn't flicker the pen")
+        suite.expect(action(d, [.maskShift, .maskCommand], false, false) == .pass
+                     && action(d, [.maskShift, .maskAlternate], false, false) == .pass
+                     && action(d, [.maskShift, .maskControl], false, false) == .pass
+                     && action(d, .maskCommand, false, false) == .pass, "Shift+D with another modifier is an ordinary key")
+        suite.expect(action(d, .maskShift, false, true) == .pass, "Shift+D types while typing in a text box")
+        suite.expect(action(0, .maskShift, false, false) == .pass, "other keys go through")
+        suite.expect(ExplainPenKey.isTyping(textBoxFocused: true, sinceLastKey: 0.4),
+                     "Shift+D types right after another key in a text box")
+        suite.expect(!ExplainPenKey.isTyping(textBoxFocused: true, sinceLastKey: 5)
+                     && !ExplainPenKey.isTyping(textBoxFocused: true, sinceLastKey: .infinity),
+                     "a composer that just keeps the caret doesn't take Shift+D")
+        suite.expect(!ExplainPenKey.isTyping(textBoxFocused: false, sinceLastKey: 0.2),
+                     "typing outside a text box doesn't take Shift+D")
+        suite.expect(ExplainPenKey.countsAsTyping(flags: .maskShift) && !ExplainPenKey.countsAsTyping(flags: .maskCommand)
+                     && !ExplainPenKey.countsAsTyping(flags: .maskControl), "⌘ and ⌃ shortcuts aren't typing")
+
+        // The recording bar follows the pointer to another screen.
+        let laptop = CGRect(x: 0, y: 0, width: 1500, height: 900)
+        let monitor = CGRect(x: -2560, y: 200, width: 2560, height: 1400)
+        let bar = CGRect(x: 650, y: 28, width: 200, height: 48)
+        let moved = ExplainSupport.barOrigin(bar: bar, from: laptop, to: monitor)
+        suite.expect(moved == CGPoint(x: -1380, y: 228), "a centred bar is centred on the other screen, same gap below")
+        suite.expect(ExplainSupport.barOrigin(bar: CGRect(origin: moved, size: bar.size), from: monitor, to: laptop) == bar.origin,
+                     "and comes back to where it was")
+        let corner = ExplainSupport.barOrigin(bar: CGRect(x: -200, y: 1552, width: 200, height: 48), from: monitor, to: laptop)
+        suite.expect(corner.x + 200 <= laptop.maxX && corner.y + 48 <= laptop.maxY, "a bar in the corner stays whole on a smaller screen")
+
+        let unmuted = ExplainMutedOutput(uid: "speakers", wasMuted: false)
+        let alreadyMuted = ExplainMutedOutput(uid: "airpods", wasMuted: true)
+        let turnedDown = ExplainMutedOutput(uid: "hdmi", wasMuted: nil,
+                                            levels: [.init(element: 1, volume: 0.6), .init(element: 2, volume: 0.4)])
+        suite.expect(unmuted.unmutesSwitch && !alreadyMuted.unmutesSwitch && !turnedDown.unmutesSwitch,
+                     "only an output that was on gets unmuted after the take")
+        suite.expect(turnedDown.restoredVolume(element: 1, current: 0) == 0.6
+                     && turnedDown.restoredVolume(element: 2, current: 0) == 0.4,
+                     "an output without a mute switch gets each channel's level back")
+        suite.expect(turnedDown.restoredVolume(element: 1, current: 0.3) == nil
+                     && turnedDown.restoredVolume(element: 0, current: 0) == nil,
+                     "a level he moved during the take, or one Explain didn't touch, is left alone")
+        let saved = ExplainMutedOutput.encode([unmuted, turnedDown])
+        suite.expect(ExplainMutedOutput.decode(saved) == [unmuted, turnedDown],
+                     "the muted outputs survive a crash in the defaults")
+        suite.expect(ExplainMutedOutput.encode([]) == nil && ExplainMutedOutput.decode(nil).isEmpty
+                     && ExplainMutedOutput.decode(Data("nope".utf8)).isEmpty, "nothing saved means nothing to put back")
+
+        let airPods = ExplainMic(uid: "airpods", name: "AirPods", kind: .bluetooth)
+        let interface = ExplainMic(uid: "id14", name: "iD14", kind: .wired)
+        let builtIn = ExplainMic(uid: "mac", name: "MacBook", kind: .builtIn)
+        let virtual = ExplainMic(uid: "booth", name: "Booth Mic", kind: .other)
+        func pinned(_ current: ExplainMic?, _ connected: [ExplainMic], lidClosed: Bool = false) -> String? {
+            ExplainMic.pinned(insteadOf: current, connected: connected,
+                              priority: ["airpods", "booth", "id14", "mac"], lidClosed: lidClosed)?.uid
+        }
+        suite.expect(pinned(airPods, [airPods, virtual, builtIn, interface]) == "id14",
+                     "with AirPods as the input, Explain records from the first ranked mic that isn't Bluetooth or virtual")
+        suite.expect(pinned(airPods, [airPods, builtIn]) == "mac"
+                     && pinned(airPods, [airPods, builtIn], lidClosed: true) == nil
+                     && pinned(airPods, [airPods, virtual]) == nil,
+                     "the built-in mic is next, unless the lid is closed; with nothing else the AirPods record")
+        suite.expect(ExplainMic.pinned(insteadOf: airPods, connected: [airPods, interface, builtIn],
+                                       priority: [], lidClosed: false) == builtIn,
+                     "without a priority list the built-in mic is used")
+        suite.expect(pinned(builtIn, [airPods, builtIn, interface]) == nil && pinned(virtual, [virtual, interface]) == nil
+                     && pinned(nil, [interface]) == nil,
+                     "any other default input is left alone")
+        suite.expect(ExplainMic.Kind(transportType: kAudioDeviceTransportTypeBluetooth) == .bluetooth
+                     && ExplainMic.Kind(transportType: kAudioDeviceTransportTypeUSB) == .wired
+                     && ExplainMic.Kind(transportType: kAudioDeviceTransportTypeContinuityCaptureWireless) == .other
+                     && ExplainMic.Kind(transportType: kAudioDeviceTransportTypeAggregate) == .other,
+                     "the kind comes from the transport type; the iPhone and combined devices are never picked")
+
+        suite.expect(ExplainCallMode.isOver(elapsed: 0, sampleRate: 48_000, usedMic: false)
+                     && !ExplainCallMode.isOver(elapsed: 0, sampleRate: 48_000, usedMic: true)
+                     && !ExplainCallMode.isOver(elapsed: 4, sampleRate: 24_000, usedMic: true)
+                     && ExplainCallMode.isOver(elapsed: 4, sampleRate: 48_000, usedMic: true),
+                     "AirPods stay muted until call mode is over")
+        suite.expect(ExplainCallMode.isOver(elapsed: 7, sampleRate: 24_000, usedMic: true)
+                     && ExplainCallMode.isOver(elapsed: 0, sampleRate: nil, usedMic: false),
+                     "a mic another app keeps open doesn't leave the sound muted")
+    }
+}

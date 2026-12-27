@@ -116,6 +116,7 @@ struct GlobalShortcut: Equatable, Hashable {
     /// records like any other.
     static func clearsShortcut(keyCode: Int64, modifiers: GlobalShortcutModifiers) -> Bool {
         guard keyCode == Int64(kVK_Delete) || keyCode == Int64(kVK_ForwardDelete)
+                || keyCode == Int64(kVK_Escape)
         else { return false }
         return !modifiers.hasPrimaryModifier
     }
@@ -190,12 +191,14 @@ struct GlobalShortcut: Equatable, Hashable {
     static let finderRenameDefault = GlobalShortcut(keyCode: Int64(kVK_F2), modifiers: [])
     static let colorPickerDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_C),
                                                    modifiers: [.control, .option, .command])
-    static let screenOCRDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_T),
-                                                 modifiers: [.control, .option, .command])
-    // B for a barcode, on the same free control-option-command layer. Off
-    // until the person turns the shortcut on, so an update takes no key.
-    static let screenQRDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_B),
-                                                modifiers: [.control, .option, .command])
+    // Capture keeps the standalone Capture app's keys: macOS's own ⌘⇧3/4/5
+    // are switched off on Marcus's Mac, and ⌘⇧2 reads text.
+    static let captureRegionDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_4), modifiers: [.shift, .command])
+    static let captureWindowDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_5), modifiers: [.shift, .command])
+    static let captureFullScreenDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_3), modifiers: [.shift, .command])
+    static let captureTextDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_2), modifiers: [.shift, .command])
+    static let captureExplainDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_6), modifiers: [.shift, .command])
+    static let captureScreenshotsDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_1), modifiers: [.shift, .command])
     static let micMuteDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_M),
                                                modifiers: [.control, .option, .command])
     // Fallback for Quit all apps (issue #855). The shortcut stays off until the
@@ -208,34 +211,33 @@ struct GlobalShortcut: Equatable, Hashable {
     // W for webcam, on the same free control-option-command layer.
     static let cameraPreviewDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_W),
                                                      modifiers: [.control, .option, .command])
+    // Hyper (all four modifiers) T and Y, carried over from Raycast.
+    static let audioDownloadDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_D),
+                                                     modifiers: [.control, .option, .shift, .command])
+    static let trackpadToggleDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_Y),
+                                                      modifiers: [.control, .option, .shift, .command])
     // V for Vorssaint: the quick launcher's own combination.
     static let quickLauncherDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_V),
                                                      modifiers: [.control, .command])
-    // Default screenshot shortcut on the available control-option-command layer.
-    static let screenshotDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_4),
-                                                  modifiers: [.control, .option, .command])
-    static let screenshotScrollingDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_4),
-                                                           modifiers: [.control, .option, .shift, .command])
-    // Full screen sits beside the selector's 4 and the recorder's 5.
-    static let screenshotFullScreenDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_3),
-                                                            modifiers: [.control, .option, .command])
-    static let screenshotUploadDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_U),
-                                                        modifiers: [.control, .option, .command])
-    // E opens the latest capture in the editor, beside the capture shortcut.
-    static let screenshotLastCaptureDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_E),
-                                                             modifiers: [.control, .option, .command])
     // H opens capture history, on the same free control-option-command layer.
     static let recentCapturesDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_H),
                                                       modifiers: [.control, .option, .command])
-    // P opens a copied image in the editor, beside the other screenshot tools.
-    static let screenshotClipboardDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_P),
-                                                           modifiers: [.control, .option, .command])
     // Space for the wheel, on the same free control-option-command layer.
     static let radialMenuDefault = GlobalShortcut(keyCode: Int64(kVK_Space),
                                                   modifiers: [.control, .option, .command])
     // N for notes, on the same free control-option-command layer.
     static let scratchpadDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_N),
                                                   modifiers: [.control, .option, .command])
+    // Period, like the emoji key on Windows (Win+.), on the same free
+    // control-option-command layer.
+    static let emojiPickerDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_Period),
+                                                   modifiers: [.control, .option, .command])
+    // R for read, on the same free control-option-command layer.
+    static let teleprompterDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_R),
+                                                    modifiers: [.control, .option, .command])
+    // Hyper+T (Caps Lock as control-option-shift-command) for terminal.
+    static let terminalDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_T),
+                                                modifiers: [.control, .option, .shift, .command])
     // I for island, on the same free control-option-command layer.
     static let notchDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_I),
                                              modifiers: [.control, .option, .command])
@@ -253,10 +255,6 @@ struct GlobalShortcut: Equatable, Hashable {
     // layer, matching how the system numbers its own capture keys.
     static let screenRecorderDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_5),
                                                       modifiers: [.control, .option, .command])
-    // The emoji grid's key: the system picker's own ⌃⌘Space, so the person who
-    // takes it over keeps the muscle memory and only the grid changes.
-    static let commandBarEmojiDefault = GlobalShortcut(keyCode: Int64(kVK_Space),
-                                                       modifiers: [.control, .command])
 
     static func saved(for key: String, fallback: GlobalShortcut) -> GlobalShortcut {
         if let raw = UserDefaults.standard.string(forKey: key),
@@ -729,7 +727,7 @@ struct GlobalShortcut: Equatable, Hashable {
 enum ShortcutRecordingCaption {
     static func text(_ strings: Strings, canClear: Bool) -> String {
         let parts = canClear
-            ? [strings.shortcutRecording, strings.shortcutEscapeHint, strings.shortcutDeleteHint]
+            ? [strings.shortcutRecording, strings.shortcutEscapeDeleteHint]
             : [strings.shortcutRecording, strings.shortcutEscapeHint]
         return parts.joined(separator: " ")
     }
@@ -746,25 +744,27 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
     case pastePlain
     case finderRename
     case colorPicker
-    case screenOCR
-    case screenQR
+    case captureRegion
+    case captureWindow
+    case captureFullScreen
+    case captureText
+    case captureExplain
+    case captureScreenshots
     case micMute
     case quitAll
     case quitAllExceptFront
     case quickLauncher
-    case screenshot
-    case screenshotScrolling
-    case screenshotFullScreen
-    case screenshotLastCapture
-    case screenshotUpload
     case recentCaptures
-    case screenshotClipboard
     case cameraPreview
+    case trackpadToggle
+    case audioDownload
     case radialMenu
     case scratchpad
+    case emojiPicker
+    case teleprompter
+    case terminal
     case snippetLibrary
     case commandBar
-    case commandBarEmoji
     case screenRecorder
     case displayBrightnessDecrease
     case displayBrightnessIncrease
@@ -787,25 +787,27 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         case .pastePlain: return DefaultsKey.pastePlainShortcut
         case .finderRename: return DefaultsKey.finderRenameShortcut
         case .colorPicker: return DefaultsKey.colorPickerShortcut
-        case .screenOCR: return DefaultsKey.screenOCRShortcut
-        case .screenQR: return DefaultsKey.screenQRShortcut
+        case .captureRegion: return DefaultsKey.captureRegionShortcut
+        case .captureWindow: return DefaultsKey.captureWindowShortcut
+        case .captureFullScreen: return DefaultsKey.captureFullScreenShortcut
+        case .captureText: return DefaultsKey.captureTextShortcut
+        case .captureExplain: return DefaultsKey.captureExplainShortcut
+        case .captureScreenshots: return DefaultsKey.captureScreenshotsShortcut
         case .micMute: return DefaultsKey.micMuteShortcut
         case .quitAll: return DefaultsKey.quitAppsShortcut
         case .quitAllExceptFront: return DefaultsKey.quitAppsExceptFrontShortcut
         case .quickLauncher: return DefaultsKey.quickLauncherShortcut
-        case .screenshotScrolling: return DefaultsKey.screenshotScrollingShortcut
-        case .screenshot: return DefaultsKey.screenshotShortcut
-        case .screenshotFullScreen: return DefaultsKey.screenshotFullScreenShortcut
-        case .screenshotLastCapture: return DefaultsKey.screenshotLastCaptureShortcut
-        case .screenshotUpload: return DefaultsKey.screenshotUploadShortcut
         case .recentCaptures: return DefaultsKey.recentCapturesShortcut
-        case .screenshotClipboard: return DefaultsKey.screenshotClipboardShortcut
         case .cameraPreview: return DefaultsKey.cameraPreviewShortcut
+        case .trackpadToggle: return DefaultsKey.trackpadToggleShortcut
+        case .audioDownload: return DefaultsKey.audioDownloadShortcut
         case .radialMenu: return DefaultsKey.radialMenuShortcut
         case .scratchpad: return DefaultsKey.scratchpadShortcut
+        case .emojiPicker: return DefaultsKey.emojiPickerShortcut
+        case .teleprompter: return DefaultsKey.teleprompterShortcut
+        case .terminal: return DefaultsKey.terminalShortcut
         case .snippetLibrary: return DefaultsKey.snippetLibraryShortcut
         case .commandBar: return DefaultsKey.commandBarShortcut
-        case .commandBarEmoji: return DefaultsKey.commandBarEmojiShortcut
         case .screenRecorder: return DefaultsKey.recorderShortcut
         case .displayBrightnessDecrease: return DefaultsKey.displayBrightnessDecreaseShortcut
         case .displayBrightnessIncrease: return DefaultsKey.displayBrightnessIncreaseShortcut
@@ -828,25 +830,27 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         case .pastePlain: return .pastePlainDefault
         case .finderRename: return .finderRenameDefault
         case .colorPicker: return .colorPickerDefault
-        case .screenOCR: return .screenOCRDefault
-        case .screenQR: return .screenQRDefault
+        case .captureRegion: return .captureRegionDefault
+        case .captureWindow: return .captureWindowDefault
+        case .captureFullScreen: return .captureFullScreenDefault
+        case .captureText: return .captureTextDefault
+        case .captureExplain: return .captureExplainDefault
+        case .captureScreenshots: return .captureScreenshotsDefault
         case .micMute: return .micMuteDefault
         case .quitAll: return .quitAllDefault
         case .quitAllExceptFront: return .quitAllExceptFrontDefault
         case .quickLauncher: return .quickLauncherDefault
-        case .screenshotScrolling: return .screenshotScrollingDefault
-        case .screenshot: return .screenshotDefault
-        case .screenshotFullScreen: return .screenshotFullScreenDefault
-        case .screenshotLastCapture: return .screenshotLastCaptureDefault
-        case .screenshotUpload: return .screenshotUploadDefault
         case .recentCaptures: return .recentCapturesDefault
-        case .screenshotClipboard: return .screenshotClipboardDefault
         case .cameraPreview: return .cameraPreviewDefault
+        case .trackpadToggle: return .trackpadToggleDefault
+        case .audioDownload: return .audioDownloadDefault
         case .radialMenu: return .radialMenuDefault
         case .scratchpad: return .scratchpadDefault
+        case .emojiPicker: return .emojiPickerDefault
+        case .teleprompter: return .teleprompterDefault
+        case .terminal: return .terminalDefault
         case .snippetLibrary: return .snippetLibraryDefault
         case .commandBar: return .commandBarDefault
-        case .commandBarEmoji: return .commandBarEmojiDefault
         case .screenRecorder: return .screenRecorderDefault
         case .displayBrightnessDecrease: return .displayBrightnessDecreaseDefault
         case .displayBrightnessIncrease: return .displayBrightnessIncreaseDefault
@@ -874,11 +878,6 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
 
     /// The switcher's event tap can handle its native combinations without
     /// changing the system takeover setting. Other system actions stay reserved.
-    /// The emoji grid's default key is the system picker's own ⌃⌘Space, but it
-    /// is not pre-permitted: taking the picker's key over is an offer the
-    /// person must accept, so until the claim is held the combination stays
-    /// macOS's and the recorder asks. Permitted ids name shortcuts a feature
-    /// answers without any take-over at all, which the picker's key is not.
     var permittedSystemShortcutIDs: Set<Int32> {
         switch self {
         case .switcher:
@@ -906,33 +905,29 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         case .pastePlain: return strings.pastePlainName
         case .finderRename: return FeatureStrings.finderRename(L10n.shared.language).hubTitle
         case .colorPicker: return strings.colorPickerName
-        case .screenOCR: return strings.ocrName
-        case .screenQR: return strings.qrScanName
+        case .captureRegion: return "Capture Region"
+        case .captureWindow: return "Capture Window"
+        case .captureFullScreen: return "Capture Full Screen"
+        case .captureText: return "Capture Text"
+        case .captureExplain: return "Explain Recording"
+        case .captureScreenshots: return "Screenshots"
         case .micMute: return strings.micMuteName
         case .quitAll: return FeatureStrings.quickToggles(L10n.shared.language).quitAllTitle
         case .quitAllExceptFront:
             return FeatureStrings.quickToggles(L10n.shared.language).quitOthersTitle
         case .quickLauncher: return strings.launcherName
-        case .screenshot:
-            return FeatureStrings.screenshot(L10n.shared.language).pageTitle
-        case .screenshotScrolling:
-            return FeatureStrings.screenshot(L10n.shared.language).scrollingCaptureTitle
-        case .screenshotFullScreen:
-            return FeatureStrings.screenshot(L10n.shared.language).fullScreenShortcutTitle
-        case .screenshotUpload:
-            return FeatureStrings.screenshot(L10n.shared.language).uploadLastCapture
-        case .screenshotLastCapture:
-            return FeatureStrings.screenshot(L10n.shared.language).editLastCapture
         case .recentCaptures:
             return FeatureStrings.recentCaptures(L10n.shared.language).title
-        case .screenshotClipboard:
-            return FeatureStrings.screenshot(L10n.shared.language).editClipboardImage
         case .cameraPreview: return FeatureStrings.cameraPreview(L10n.shared.language).pageTitle
+        case .trackpadToggle: return FeatureStrings.trackpadToggle(L10n.shared.language).pageTitle
+        case .audioDownload: return FeatureStrings.audioDownload(L10n.shared.language).pageTitle
         case .radialMenu: return FeatureStrings.radialMenu(L10n.shared.language).pageTitle
         case .scratchpad: return FeatureStrings.scratchpad(L10n.shared.language).pageTitle
+        case .emojiPicker: return FeatureStrings.emojiPicker(L10n.shared.language).pageTitle
+        case .teleprompter: return FeatureStrings.teleprompter(L10n.shared.language).pageTitle
+        case .terminal: return FeatureStrings.terminal(L10n.shared.language).pageTitle
         case .snippetLibrary: return FeatureStrings.snippets(L10n.shared.language).libraryTitle
         case .commandBar: return FeatureStrings.commandBar(L10n.shared.language).pageTitle
-        case .commandBarEmoji: return FeatureStrings.commandBar(L10n.shared.language).sourceEmoji
         case .screenRecorder: return FeatureStrings.recorder(L10n.shared.language).pageTitle
         case .displayBrightnessDecrease:
             return FeatureStrings.brightness(L10n.shared.language).displayBrightnessDecrease
@@ -984,25 +979,23 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         case .pastePlain: return [DefaultsKey.pastePlainEnabled]
         case .finderRename: return [DefaultsKey.finderRenameEnabled]
         case .colorPicker: return [DefaultsKey.colorPickerShortcutEnabled]
-        case .screenOCR: return [DefaultsKey.screenOCRShortcutEnabled]
-        case .screenQR: return [DefaultsKey.screenQRShortcutEnabled]
+        case .captureRegion, .captureWindow, .captureFullScreen, .captureText, .captureExplain, .captureScreenshots:
+            return [DefaultsKey.captureShortcutsEnabled]
         case .micMute: return [DefaultsKey.micMuteShortcutEnabled]
         case .quitAll: return [DefaultsKey.quitAppsShortcutEnabled]
         case .quitAllExceptFront: return [DefaultsKey.quitAppsExceptFrontShortcutEnabled]
         case .quickLauncher: return [DefaultsKey.quickLauncherShortcutEnabled]
-        case .screenshotScrolling: return [DefaultsKey.screenshotScrollingShortcutEnabled]
-        case .screenshot: return [DefaultsKey.screenshotShortcutEnabled]
-        case .screenshotFullScreen: return [DefaultsKey.screenshotFullScreenShortcutEnabled]
-        case .screenshotLastCapture: return [DefaultsKey.screenshotLastCaptureShortcutEnabled]
-        case .screenshotUpload: return [DefaultsKey.screenshotUploadShortcutEnabled, DefaultsKey.screenshotSharingEnabled]
         case .recentCaptures: return [DefaultsKey.recentCapturesShortcutEnabled]
-        case .screenshotClipboard: return [DefaultsKey.screenshotClipboardShortcutEnabled]
         case .cameraPreview: return [DefaultsKey.cameraPreviewShortcutEnabled]
+        case .trackpadToggle: return [DefaultsKey.trackpadToggleShortcutEnabled]
+        case .audioDownload: return [DefaultsKey.audioDownloadShortcutEnabled]
         case .radialMenu: return [DefaultsKey.radialMenuEnabled]
         case .scratchpad: return [DefaultsKey.scratchpadShortcutEnabled]
+        case .emojiPicker: return [DefaultsKey.emojiPickerShortcutEnabled]
+        case .teleprompter: return [DefaultsKey.teleprompterShortcutEnabled]
+        case .terminal: return [DefaultsKey.terminalShortcutEnabled]
         case .snippetLibrary: return [DefaultsKey.snippetLibraryEnabled]
         case .commandBar: return [DefaultsKey.commandBarShortcutEnabled]
-        case .commandBarEmoji: return [DefaultsKey.commandBarEmojiShortcutEnabled]
         case .screenRecorder: return [DefaultsKey.recorderShortcutEnabled]
         case .displayBrightnessDecrease, .displayBrightnessIncrease:
             return [DefaultsKey.brightnessControlEnabled, DefaultsKey.displayBrightnessShortcutsEnabled]
@@ -1026,19 +1019,21 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         case .pastePlain: return .pastePlain
         case .finderRename: return .finderRename
         case .colorPicker: return .colorPicker
-        case .screenOCR, .screenQR: return .screenOCR
+        case .captureRegion, .captureWindow, .captureFullScreen, .captureText, .captureExplain, .captureScreenshots: return .capture
         case .micMute: return .micMute
         case .quitAll, .quitAllExceptFront: return .quitApps
         case .quickLauncher: return .quickLauncher
-        case .screenshot, .screenshotScrolling, .screenshotFullScreen, .screenshotLastCapture, .recentCaptures,
-             .screenshotClipboard, .screenshotUpload:
-            return .screenshot
+        case .recentCaptures: return .screenRecorder
         case .cameraPreview: return .cameraPreview
+        case .trackpadToggle: return .trackpadToggle
+        case .audioDownload: return .audioDownload
         case .radialMenu: return .radialMenu
         case .scratchpad: return .scratchpad
+        case .emojiPicker: return .emojiPicker
+        case .teleprompter: return .teleprompter
+        case .terminal: return .terminal
         case .snippetLibrary: return .textSnippets
         case .commandBar: return .commandBar
-        case .commandBarEmoji: return .commandBar
         case .screenRecorder: return .screenRecorder
         case .displayBrightnessDecrease, .displayBrightnessIncrease: return .brightness
         case .keyboardBrightnessDecrease, .keyboardBrightnessIncrease: return .brightness
@@ -1078,7 +1073,7 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
     /// stays available while either kind of capture that fills it is installed.
     var availabilityFeatures: [AppFeature] {
         switch self {
-        case .recentCaptures: return [.screenshot, .screenRecorder]
+        case .recentCaptures: return [.screenRecorder]
         default: return [feature]
         }
     }
@@ -1109,15 +1104,9 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
                             storedValue: (String) -> String? = { UserDefaults.standard.string(forKey: $0) })
         -> [GlobalShortcutRole] {
         allCases.filter { role in
-            role.isAvailable(using: isAvailable) && role.isActive(isOn: isOn, storedValue: storedValue)
+            role.isAvailable(using: isAvailable) && role.requiredEnableKeys.allSatisfy(isOn)
+                && role.assignedShortcut(storedValue: storedValue) != nil
         }
-    }
-
-    func isActive(isOn: (String) -> Bool = { UserDefaults.standard.bool(forKey: $0) },
-                  storedValue: (String) -> String? = { UserDefaults.standard.string(forKey: $0) }) -> Bool {
-        guard requiredEnableKeys.allSatisfy(isOn), assignedShortcut(storedValue: storedValue) != nil else { return false }
-        guard self == .commandBarEmoji else { return true }
-        return CommandBarPreferences.isEnabled(.emoji, disabledRaw: storedValue(DefaultsKey.commandBarDisabledSources) ?? "")
     }
 
     /// Every shortcut belonging to an installed feature, including choices
@@ -1131,12 +1120,12 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
     /// The features whose shortcuts share one Screen capture group on the
     /// central shortcuts page.
     static let captureFeatures: [AppFeature] =
-        [.screenshot, .screenRecorder, .screenOCR, .colorPicker]
+        [.capture, .screenRecorder, .colorPicker]
 
-    /// Chooser tools first, in chooser order, then shared history and screenshot extras.
+    /// Capture's four keys first, then the chooser tools and recording history.
     static let captureDisplayOrder: [GlobalShortcutRole] = [
-        .screenshot, .screenRecorder, .screenOCR, .screenQR, .colorPicker, .screenshotScrolling,
-        .recentCaptures, .screenshotFullScreen, .screenshotLastCapture, .screenshotClipboard, .screenshotUpload,
+        .captureRegion, .captureWindow, .captureFullScreen, .captureText, .captureExplain, .captureScreenshots,
+        .screenRecorder, .colorPicker, .recentCaptures,
     ]
 
     /// The given roles narrowed to the capture group, in display order. The

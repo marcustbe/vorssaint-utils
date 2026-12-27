@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import AppKit
 import SwiftUI
 
-/// One Settings destination for every tool that starts from the screen. The
-/// tool picker at the top changes the feature-specific options shown
-/// below it, and the top section also carries the selected tool's own
-/// shortcut where the old shared shortcut lived.
+/// One Settings destination for every tool that starts from the screen.
+/// Each sidebar row (Capture, Screen recorder, Color picker) opens only its own
+/// tool, like the Energy page. Without a row's anchor (the page itself) it
+/// shows Capture first, then the recorder and color picker behind a tool picker.
 struct ScreenCaptureSettings: View {
+    var focus: SettingsSectionAnchor? = nil
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var router = SettingsRouter.shared
     @ObservedObject private var features = FeatureRuntime.shared
-    @State private var selectedTool = ScreenCaptureTool.screenshot
+    @State private var selectedTool = ScreenCaptureTool.recording
 
     private var strings: ScreenshotFeatureStrings {
         FeatureStrings.screenshot(l10n.language)
@@ -22,30 +24,24 @@ struct ScreenCaptureSettings: View {
     }
 
     private var currentTool: ScreenCaptureTool {
-        availableTools.contains(selectedTool) ? selectedTool : availableTools.first ?? .screenshot
+        availableTools.contains(selectedTool) ? selectedTool : availableTools.first ?? .recording
+    }
+
+    /// The tool a sidebar row opened on its own, if it is still available.
+    private var focusedTool: ScreenCaptureTool? {
+        guard let tool = focus?.screenCaptureTool, availableTools.contains(tool) else { return nil }
+        return tool
     }
 
     var body: some View {
         Form {
-            if !availableTools.isEmpty {
-                Section {
-                    if availableTools.count > 1 {
-                        ScreenCaptureToolPicker(tools: availableTools,
-                                                strings: l10n.s,
-                                                language: l10n.language,
-                                                selection: toolSelection)
-                    }
-                    ToolShortcutRows(tool: currentTool, keys: currentTool.dedicatedShortcut)
-                        .id(currentTool)
-                    if AppFeature.screenshot.isAvailable || AppFeature.screenRecorder.isAvailable {
-                        RecentCapturesShortcutRows()
-                    }
-                } header: {
-                    Text(strings.screenCaptureTitle)
-                }
+            if let tool = focusedTool {
+                focusedToolSections(tool)
+            } else if focus == .screenshot {
+                if AppFeature.capture.isAvailable { CaptureSettingsSection() }
+            } else {
+                allToolSections
             }
-
-            selectedSettings
         }
         .formStyle(.grouped)
         .onAppear { reconcileSelection(withDestination: true) }
@@ -57,33 +53,63 @@ struct ScreenCaptureSettings: View {
         }
     }
 
+    /// One tool alone: its options first, then its shortcut.
+    @ViewBuilder
+    private func focusedToolSections(_ tool: ScreenCaptureTool) -> some View {
+        settings(for: tool)
+        Section {
+            ToolShortcutRows(tool: tool, keys: tool.dedicatedShortcut)
+                .id(tool)
+            if tool == .recording {
+                RecentCapturesShortcutRows()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var allToolSections: some View {
+        if AppFeature.capture.isAvailable {
+            CaptureSettingsSection()
+        }
+
+        if !availableTools.isEmpty {
+            Section {
+                if availableTools.count > 1 {
+                    ScreenCaptureToolPicker(tools: availableTools,
+                                            strings: l10n.s,
+                                            language: l10n.language,
+                                            selection: toolSelection)
+                }
+                ToolShortcutRows(tool: currentTool, keys: currentTool.dedicatedShortcut)
+                    .id(currentTool)
+                if AppFeature.screenRecorder.isAvailable {
+                    RecentCapturesShortcutRows()
+                }
+            } header: {
+                Text(strings.screenCaptureTitle)
+            }
+        }
+
+        if !availableTools.isEmpty {
+            settings(for: currentTool)
+        }
+    }
+
+    @ViewBuilder
+    private func settings(for tool: ScreenCaptureTool) -> some View {
+        switch tool {
+        case .recording: ScreenRecordingCaptureSettings()
+        case .color: ColorCaptureSettings()
+        }
+    }
+
     private var toolSelection: Binding<ScreenCaptureTool> {
         Binding(get: { currentTool }, set: { tool in
             guard availableTools.contains(tool), tool != currentTool else { return }
             selectedTool = tool
-            router.request(tool.settingsDestination, sidebarFeature: tool.feature)
         })
     }
 
-    @ViewBuilder
-    private var selectedSettings: some View {
-        if availableTools.isEmpty {
-            EmptyView()
-        } else {
-            switch currentTool {
-            case .screenshot, .scrolling:
-                ScreenshotCaptureSettings(tool: currentTool)
-            case .recording:
-                ScreenRecordingCaptureSettings()
-            case .text:
-                ScreenTextCaptureSettings()
-            case .qr:
-                ScreenQRCaptureSettings()
-            case .color:
-                ColorCaptureSettings()
-            }
-        }
-    }
 
     private func reconcileSelection(withDestination: Bool) {
         if withDestination {
@@ -130,11 +156,7 @@ private struct RecentCapturesShortcutRows: View {
 private extension SettingsSectionAnchor {
     var screenCaptureTool: ScreenCaptureTool? {
         switch self {
-        case .screenshot: return .screenshot
-        case .screenshotScrolling: return .scrolling
         case .screenRecorder: return .recording
-        case .screenOCR: return .text
-        case .screenQR: return .qr
         case .colorPicker: return .color
         default: return nil
         }
@@ -178,66 +200,6 @@ private struct ToolShortcutRows: View {
     }
 }
 
-private struct ScreenTextCaptureSettings: View {
-    @ObservedObject private var l10n = L10n.shared
-    @ObservedObject private var permissions = Permissions.shared
-    @AppStorage(DefaultsKey.screenOCRRemoveLineBreaks) private var removesLineBreaks = false
-    @AppStorage(DefaultsKey.screenOCRShowCopyConfirmation) private var showsCopyConfirmation = true
-    @AppStorage(DefaultsKey.screenOCRDetectQRCodes) private var detectsQRCodes = true
-
-    var body: some View {
-        Section {
-            Button {
-                ScreenTextService.shared.capture()
-            } label: {
-                Label(l10n.s.ocrName, systemImage: "text.viewfinder")
-            }
-            Text(l10n.s.ocrCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Toggle(l10n.s.ocrRemoveLineBreaksToggle, isOn: $removesLineBreaks)
-            Text(l10n.s.ocrRemoveLineBreaksCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Toggle(l10n.s.ocrShowCopyConfirmationToggle, isOn: $showsCopyConfirmation)
-            Toggle(l10n.s.ocrQRToggle, isOn: $detectsQRCodes)
-            Text(l10n.s.ocrQRCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !permissions.screenRecording {
-                PermissionRow(kind: .screenRecording)
-            }
-        } header: {
-            Text(l10n.s.ocrName)
-        }
-        .settingsFormSectionAnchor(.screenOCR)
-    }
-}
-
-private struct ScreenQRCaptureSettings: View {
-    @ObservedObject private var l10n = L10n.shared
-    @ObservedObject private var permissions = Permissions.shared
-
-    var body: some View {
-        Section {
-            Button {
-                ScreenTextService.shared.captureQR()
-            } label: {
-                Label(l10n.s.qrScanName, systemImage: "qrcode")
-            }
-            Text(l10n.s.qrScanCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !permissions.screenRecording {
-                PermissionRow(kind: .screenRecording)
-            }
-        } header: {
-            Text(l10n.s.qrScanName)
-        }
-        .settingsFormSectionAnchor(.screenQR)
-    }
-}
-
 private struct ColorCaptureSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(DefaultsKey.colorPickerFormat) private var format = "hex"
@@ -266,5 +228,86 @@ private struct ColorCaptureSettings: View {
             Text(l10n.s.colorPickerName)
         }
         .settingsFormSectionAnchor(.colorPicker)
+    }
+}
+
+/// Capture (the standalone Capture app, carried over): the four shortcuts,
+/// where pictures are saved, and the shutter sound.
+private struct CaptureSettingsSection: View {
+    @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var service = CaptureService.shared
+    @ObservedObject private var permissions = Permissions.shared
+    @AppStorage(DefaultsKey.captureShortcutsEnabled) private var shortcutsEnabled = true
+    @AppStorage(DefaultsKey.captureSaveFolder) private var folder = ""
+    @AppStorage(DefaultsKey.captureShutterSound) private var shutterSound = true
+    @AppStorage(DefaultsKey.captureExplainLanguage) private var explainLanguage = ExplainLanguage.english.rawValue
+    @AppStorage(DefaultsKey.captureExplainPenKey) private var explainPenKey = ExplainPenKey.option.rawValue
+    @AppStorage(DefaultsKey.captureExplainMutesSound) private var explainMutesSound = true
+
+    var body: some View {
+        Section {
+            HStack(spacing: 8) {
+                ForEach(CaptureMode.allCases) { mode in
+                    Button {
+                        service.capture(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.symbolName)
+                    }
+                }
+            }
+            Text(CaptureStrings.caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LabeledContent(CaptureStrings.folderLabel) {
+                HStack(spacing: 8) {
+                    Text((service.saveFolder.path as NSString).abbreviatingWithTildeInPath)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                    Button(CaptureStrings.chooseFolder) { chooseFolder() }
+                }
+            }
+            Toggle(CaptureStrings.shutterSound, isOn: $shutterSound)
+            Picker(CaptureStrings.explainLanguage, selection: $explainLanguage) {
+                ForEach(ExplainLanguage.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            Picker(CaptureStrings.explainPenKey, selection: $explainPenKey) {
+                ForEach(ExplainPenKey.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            Text(CaptureStrings.explainPenToggleCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Toggle(CaptureStrings.explainMutesSound, isOn: $explainMutesSound)
+            Toggle(CaptureStrings.shortcutsToggle, isOn: $shortcutsEnabled)
+                .onChange(of: shortcutsEnabled) { _, _ in service.syncWithPreferences() }
+            ForEach(CaptureMode.allCases) { mode in
+                ShortcutPreferenceRow(role: mode.shortcutRole, isEnabled: shortcutsEnabled,
+                                      label: mode.title, symbolName: mode.symbolName) {
+                    service.syncWithPreferences()
+                }
+            }
+            if shortcutsEnabled, !service.shortcutRegistrationFailures.isEmpty {
+                Text(l10n.s.shortcutUnavailable)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if !permissions.screenRecording {
+                PermissionRow(kind: .screenRecording)
+            }
+        } header: {
+            Text(CaptureStrings.pageTitle)
+        }
+        .settingsFormSectionAnchor(.screenshot)
+        .onAppear { service.syncWithPreferences() }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = service.saveFolder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        folder = (url.path as NSString).abbreviatingWithTildeInPath
     }
 }

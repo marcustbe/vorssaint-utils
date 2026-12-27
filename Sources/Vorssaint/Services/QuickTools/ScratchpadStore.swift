@@ -56,17 +56,53 @@ struct ScratchpadStore {
         return loaded
     }
 
+    /// Pads whose text an outside edit made while the app changed the same
+    /// text: the app's text was saved, these are for Recently Deleted.
+    private(set) var mergeOverwrote: [ScratchpadPad] = []
+
+    /// Writes `document`, first folding in whatever an AI tool wrote to the
+    /// file since the last read or save (`ScratchpadSync.merge`), so neither
+    /// side's edit is lost. `lastSavedDocument` is then what landed on disk,
+    /// which the caller should show when it differs from `document`.
     @discardableResult
     mutating func save(_ document: ScratchpadDocument) -> Bool {
         guard canSave else { return false }
         if document == lastSavedDocument { return true }
-        guard let directoryURL, let data = document.encoded() else { return false }
-        let url = directoryURL.appendingPathComponent("Scratchpad.json")
-        guard PrivateFileStore.createDirectory(at: directoryURL),
-              PrivateFileStore.write(data, to: url),
-              (try? Data(contentsOf: url)) == data else { return false }
-        lastSavedDocument = document
+        guard let directoryURL, PrivateFileStore.createDirectory(at: directoryURL) else { return false }
+        let url = directoryURL.appendingPathComponent(ScratchpadSync.documentName)
+        let base = lastSavedDocument
+        let result: (saved: ScratchpadDocument, overwrote: [ScratchpadPad])? = ScratchpadSync.withLock(in: directoryURL) {
+            var next = document, overwrote: [ScratchpadPad] = []
+            if let base, let disk = ScratchpadSync.readDocument(in: directoryURL), disk != base {
+                let merge = ScratchpadSync.merge(base: base, ours: document, theirs: disk)
+                next = merge.document
+                overwrote = merge.overwritten
+            }
+            guard let data = next.encoded(),
+                  PrivateFileStore.write(data, to: url),
+                  (try? Data(contentsOf: url)) == data else { return nil }
+            return (next, overwrote)
+        }
+        guard let result else { return false }
+        lastSavedDocument = result.saved
+        mergeOverwrote += result.overwrote
         return true
+    }
+
+    mutating func takeMergeOverwrote() -> [ScratchpadPad] {
+        defer { mergeOverwrote = [] }
+        return mergeOverwrote
+    }
+
+    /// What an AI tool wrote since the last read or save, or nil when the
+    /// file still holds that. Only after a good load: a damaged or unread
+    /// file is never adopted here.
+    mutating func reloadIfChangedOnDisk() -> ScratchpadDocument? {
+        guard canSave, let directoryURL else { return nil }
+        let disk = ScratchpadSync.withLock(in: directoryURL) { ScratchpadSync.readDocument(in: directoryURL) }
+        guard let disk, disk != lastSavedDocument else { return nil }
+        lastSavedDocument = disk
+        return disk
     }
 
     private static func readIfPresent(at url: URL) throws -> Data? {

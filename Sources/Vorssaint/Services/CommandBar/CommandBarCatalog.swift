@@ -189,7 +189,7 @@ struct CommandBarEntry: Identifiable {
 enum CommandBarCatalog {
     /// Ids worth discovering before any habit forms; suggestion fill-ins.
     static let curatedSuggestionIDs = [
-        "action.screenshot", "action.scrollingScreenshot", "action.keepAwake", "action.screenOCR",
+        "action.capture.region", "action.keepAwake", "action.capture.text",
         "action.clipboardWindow", "action.colorPicker", "action.darkMode",
         "action.snippetLibrary",
     ]
@@ -353,26 +353,19 @@ enum CommandBarCatalog {
         }
 
         // Screen tools first: the beat lets the bar leave before capture.
-        if AppFeature.screenshot.isAvailable {
-            let screenshot = FeatureStrings.screenshot(language)
-            let autoScroll = UserDefaults.standard.bool(forKey: DefaultsKey.screenshotScrollingAutoScroll)
-            entries.append(CommandBarEntry(
-                id: "action.screenshot",
-                title: screenshot.pageTitle,
-                subtitle: area(.screenshot, under: screenshot.pageTitle),
-                icon: .symbol("camera.viewfinder"),
-                shortcut: roleShortcut(.screenshot),
-                trouble: Permissions.shared.screenRecording ? nil : .needsPermission,
-                run: { _ in afterBeat { ScreenshotService.shared.capture() } }))
-            entries.append(CommandBarEntry(
-                id: "action.scrollingScreenshot",
-                title: screenshot.scrollingCaptureTitle,
-                subtitle: area(.screenshot, under: screenshot.pageTitle),
-                icon: .symbol("rectangle.stack"),
-                shortcut: roleShortcut(.screenshotScrolling),
-                trouble: Permissions.shared.screenRecording && (!autoScroll || Permissions.shared.accessibility)
-                    ? nil : .needsPermission,
-                run: { _ in afterBeat { ScreenshotService.shared.captureScrolling() } }))
+        if AppFeature.capture.isAvailable {
+            for mode in CaptureMode.allCases {
+                let title = mode.shortcutRole.title(s)
+                entries.append(CommandBarEntry(
+                    id: "action.capture.\(mode.rawValue)",
+                    title: title,
+                    subtitle: area(.capture, under: CaptureStrings.pageTitle),
+                    keywords: mode == .text ? "ocr copy text screen" : "screenshot",
+                    icon: .symbol(mode.symbolName),
+                    shortcut: roleShortcut(mode.shortcutRole),
+                    trouble: Permissions.shared.screenRecording ? nil : .needsPermission,
+                    run: { _ in afterBeat { CaptureService.shared.capture(mode) } }))
+            }
         }
         if AppFeature.screenRecorder.isAvailable {
             let recorder = FeatureStrings.recorder(language)
@@ -386,7 +379,7 @@ enum CommandBarCatalog {
                 trouble: Permissions.shared.screenRecording ? nil : .needsPermission,
                 run: { _ in afterBeat { ScreenRecorderService.shared.toggle() } }))
         }
-        if AppFeature.screenshot.isAvailable || AppFeature.screenRecorder.isAvailable {
+        if AppFeature.screenRecorder.isAvailable {
             let recent = FeatureStrings.recentCaptures(language)
             entries.append(CommandBarEntry(
                 id: "action.recentCaptures",
@@ -398,25 +391,6 @@ enum CommandBarCatalog {
                 run: { _ in afterBeat(0.1) {
                     RecentCaptureService.shared.showHistoryWindow()
                 } }))
-        }
-        if AppFeature.screenOCR.isAvailable {
-            entries.append(CommandBarEntry(
-                id: "action.screenOCR",
-                title: s.ocrName,
-                subtitle: area(.screenOCR, under: s.ocrName),
-                keywords: "OCR recognize text copy text text recognition",
-                icon: .symbol("text.viewfinder"),
-                shortcut: roleShortcut(.screenOCR),
-                trouble: Permissions.shared.screenRecording ? nil : .needsPermission,
-                run: { _ in afterBeat { ScreenTextService.shared.capture() } }))
-            entries.append(CommandBarEntry(
-                id: "action.screenQR",
-                title: s.qrScanName,
-                subtitle: area(.screenOCR, under: s.qrScanName),
-                icon: .symbol("qrcode"),
-                shortcut: roleShortcut(.screenQR),
-                trouble: Permissions.shared.screenRecording ? nil : .needsPermission,
-                run: { _ in afterBeat { ScreenTextService.shared.captureQR() } }))
         }
         if AppFeature.colorPicker.isAvailable {
             entries.append(CommandBarEntry(
@@ -818,7 +792,7 @@ enum CommandBarCatalog {
             keywords: bar.kindEmoji,
             icon: .symbol("face.smiling"),
             keepsBarOpen: true,
-            run: { _ in CommandBarService.shared.openEmojiGrid() }))
+            run: { _ in CommandBarService.shared.setCategory(.emoji) }))
         if AppFeature.killProcess.isAvailable,
            UserDefaults.standard.bool(forKey: DefaultsKey.killProcessCommandBarEnabled) {
             let killStrings = FeatureStrings.killProcess(language)

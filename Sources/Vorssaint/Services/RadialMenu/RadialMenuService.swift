@@ -767,10 +767,10 @@ final class RadialMenuService: ObservableObject {
         // wheel is really gone before anything captures or presents.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             switch tool {
-            case .screenshot: ScreenshotService.shared.capture()
+            case .screenshot: CaptureService.shared.capture(.region)
             case .screenRecorder: ScreenRecorderService.shared.toggle()
             case .colorPicker: ColorSamplerService.shared.pick()
-            case .screenOCR: ScreenTextService.shared.capture()
+            case .screenOCR: CaptureService.shared.capture(.text)
             case .micMute: MicMuteService.shared.toggle()
             case .clipboardHistory: ClipboardHistoryService.shared.showHistoryWindow()
             case .quickLauncher: QuickLauncherService.shared.show()

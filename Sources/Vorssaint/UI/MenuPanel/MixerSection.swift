@@ -61,7 +61,7 @@ struct MixerSection: View {
             audioDevicesSection
 
             if AppVolumeMixer.isSupported, (!visibleApps.isEmpty || mixer.needsPermission) {
-                Divider()
+                GlassDivider()
             }
 
             if !AppVolumeMixer.isSupported {
@@ -74,7 +74,7 @@ struct MixerSection: View {
                 mixerRows
             }
 
-            Divider()
+            GlassDivider()
             optionsDisclosure
         }
     }
@@ -102,7 +102,7 @@ struct MixerSection: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
                         .rotationEffect(.degrees(optionsExpanded ? 90 : 0))
-                    Text(l10n.s.keepAwakeOptions)
+                    Text(l10n.s.panelAdvancedOptions)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
@@ -386,6 +386,7 @@ struct MixerSection: View {
             set: { selection in
                 if audioPriority.inputPriorityEnabled {
                     guard selection != MixerRoutingSupport.systemDefaultSelectionID else { return }
+                    AudioPriorityService.shared.inputPickedByHand()
                     inputManager.setCurrentInputDeviceUID(selection)
                 } else {
                     inputManager.setPreferredInputDeviceUID(
@@ -1047,7 +1048,7 @@ private struct MixerRow: View {
         .contextMenu {
             if app.persistenceID != nil {
                 arrangementActions
-                Divider()
+                GlassDivider()
                 Button(l10n.s.mixerHideFromList) {
                     mixer.hideFromList(app)
                 }
@@ -1062,7 +1063,7 @@ private struct MixerRow: View {
                   systemImage: isPinned ? "pin.slash" : "pin")
         }
         if app.supportsVolumeOverride {
-            Divider()
+            GlassDivider()
             Toggle(sharingStrings.allowVolumeControl, isOn: Binding(
                 get: { !app.isBypassed },
                 set: { mixer.setCallAppVolumeControl($0, for: app) }))
@@ -1093,7 +1094,7 @@ private struct MixerRow: View {
                     .tag(selected)
             }
             if mixer.outputDevices.contains(where: { MixerRoutingSupport.isAirPlaySentinel($0.uid) }) {
-                Divider()
+                GlassDivider()
                 Text(l10n.s.mixerAirPlayChooseSpeaker)
                     .tag(MixerRoutingSupport.airPlaySpeakerChoiceID)
             }
@@ -1157,7 +1158,7 @@ struct EditableVolumePercent<Label: View>: View {
             .frame(width: width, height: height)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
+                    .glassFill(.raised)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -1454,7 +1455,7 @@ private struct LiquidGlassMixerSlider: View {
             let amount = progress
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(trackOpacity))
+                    .glassFill(.primary(trackOpacity))
                     .frame(height: trackHeight)
 
                 Capsule()
@@ -1518,7 +1519,7 @@ private struct LiquidGlassMixerSlider: View {
     private var knobFill: some View {
         if reduceTransparency {
             Capsule()
-                .fill(Color(nsColor: .controlBackgroundColor))
+                .fill(Color(nsColor: .controlBackgroundColor))  // glass-fill: Reduce Transparency, no glass behind
                 .overlay(Capsule().fill(tint.opacity(colorScheme == .light ? 0.10 : 0.16)))
         } else {
             Color.clear

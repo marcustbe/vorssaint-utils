@@ -216,6 +216,9 @@ struct NotchScratchpadView: View {
             }
             pad.performFind(service.scratchpadFindAction, in: view)
         }
+        .onChange(of: service.scratchpadChecklistSerial) { _, _ in
+            pad.apply(.task, through: editor.view)
+        }
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.6))
@@ -262,10 +265,9 @@ struct NotchScratchpadView: View {
         } else {
             HStack(spacing: 6) {
                 tabStrip
-                NotchIconButton(symbol: "plus", title: newPadTitle) {
+                NotchIconButton(symbol: "plus", title: text.newPad) {
                     pad.createPad(defaultName: text.pageTitle)
                 }
-                .disabled(!pad.canCreatePad)
             }
         }
     }
@@ -290,10 +292,6 @@ struct NotchScratchpadView: View {
         }
     }
 
-    private var newPadTitle: String {
-        pad.canCreatePad ? text.newPad : String(format: text.padLimitFormat, ScratchpadDocument.maximumPadCount)
-    }
-
     /// The pads, where the row shows only the chosen one, then what a pad
     /// can do, each with the confirmation or dialog it always had.
     private func padItems(listsPads: Bool) -> [NotchMenuItem] {
@@ -306,7 +304,7 @@ struct NotchScratchpadView: View {
             items.append(.separator)
         }
         items += [
-            NotchMenuItem(title: newPadTitle, enabled: pad.canCreatePad) { pad.createPad(defaultName: text.pageTitle) },
+            NotchMenuItem(title: text.newPad) { pad.createPad(defaultName: text.pageTitle) },
             NotchMenuItem(title: text.renamePad, enabled: current != nil) {
                 if let current { presentRename(current) }
             },

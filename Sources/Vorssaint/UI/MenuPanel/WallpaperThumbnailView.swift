@@ -10,7 +10,7 @@ struct WallpaperThumbnailView: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.secondary.opacity(0.15))
+            .glassFill(.primary(0.075))
             .frame(maxWidth: .infinity)
             .frame(height: height)
             // The cell owns its size; an aspect-fill image must not widen it.

@@ -12,7 +12,9 @@ struct ClipboardEntryPreviewSidebar: View {
     var text: ClipboardFeatureStrings
     var entry: ClipboardHistoryEntry?
     @Binding var isEditing: Bool
-    var onClose: () -> Void
+    /// Only the shelf's popover gives one, and with it a header to close it.
+    /// The list's pane has neither: the window's own sidebar button closes it.
+    var onClose: (() -> Void)?
     @State private var draft = ""
     @State private var editingEntryID: UUID?
     /// Laid out off the main thread for the entry it was made from.
@@ -22,8 +24,10 @@ struct ClipboardEntryPreviewSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sidebarHeader
-            Divider()
+            if let onClose {
+                sidebarHeader(onClose: onClose)
+                GlassDivider()
+            }
             if let entry {
                 if editingEntryID == entry.id {
                     textEditor(entry)
@@ -32,7 +36,7 @@ struct ClipboardEntryPreviewSidebar: View {
                 } else {
                     contentScrollView(entry)
                 }
-                Divider()
+                GlassDivider()
                 sidebarFooter(entry)
             } else {
                 emptyState
@@ -53,7 +57,7 @@ struct ClipboardEntryPreviewSidebar: View {
         }
     }
 
-    private var sidebarHeader: some View {
+    private func sidebarHeader(onClose: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Label(text.previewLabel, systemImage: "doc.text.magnifyingglass")
                 .font(.system(size: 11.5, weight: .semibold))
@@ -102,7 +106,7 @@ struct ClipboardEntryPreviewSidebar: View {
             .padding(8)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
+                    .glassFill(.primary(0.045))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -203,7 +207,7 @@ struct ClipboardEntryPreviewSidebar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
+                            .glassFill(.primary(0.04))
                     )
             }
         }
@@ -240,7 +244,7 @@ struct ClipboardEntryPreviewSidebar: View {
             .padding(8)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
+                    .glassFill(.primary(0.04))
             )
 
             Text(entry.filePaths.joined(separator: "\n"))
@@ -252,7 +256,7 @@ struct ClipboardEntryPreviewSidebar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.04))
+                        .glassFill(.primary(0.04))
                 )
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -265,51 +269,41 @@ struct ClipboardEntryPreviewSidebar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Only the actions, sharing the width. The pin and the time already
+    /// stand on the entry's own row.
     private func sidebarFooter(_ entry: ClipboardHistoryEntry) -> some View {
-        HStack(spacing: 6) {
-            if entry.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.accentColor)
-            }
-            Text(entry.copiedAt, style: .time)
-                .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
-            Spacer()
+        HStack(spacing: 8) {
             if editingEntryID == entry.id {
                 Button(text.cancel) {
                     cancelEditing()
                 }
+                .buttonStyle(PreviewActionButtonStyle())
                 Button(text.save) {
                     saveEditing(entry)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PreviewActionButtonStyle(isProminent: true))
                 .disabled(!ClipboardHistoryEditing.canSave(original: entry.text, draft: draft))
             } else {
                 if entry.kind == .text {
                     Button(text.edit) {
                         beginEditing(entry)
                     }
-                } else if ClipboardHistoryImageSupport.canEdit(entry), AppFeature.screenshot.isAvailable {
-                    Button(text.edit) {
-                        ClipboardHistoryService.shared.editImage(entry)
-                    }
+                    .buttonStyle(PreviewActionButtonStyle())
                 }
-                if AppFeature.screenOCR.isAvailable, let url = imageURL(entry) {
+                if AppFeature.capture.isAvailable, let url = imageURL(entry) {
                     Button(FeatureStrings.screenshot(l10n.language).copyTextButton) {
                         copyText(in: url, of: entry)
                     }
+                    .buttonStyle(PreviewActionButtonStyle())
                     .disabled(recognizingEntryID == entry.id)
                 }
                 Button(text.copy) {
                     ClipboardHistoryService.shared.copyOnlyQuickEntry(entry)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PreviewActionButtonStyle(isProminent: true))
             }
         }
-        .controlSize(.mini)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(12)
     }
 
     /// The picture an image entry or a single copied image file holds.
@@ -327,11 +321,11 @@ struct ClipboardEntryPreviewSidebar: View {
     /// the entry; the copy itself lands in the history like any other.
     private func copyText(in url: URL, of entry: ClipboardHistoryEntry) {
         recognizingEntryID = entry.id
+        let strings = l10n.s
         let languages = MediaSupport.recognitionLanguages(for: l10n.language.rawValue)
-        let removeLineBreaks = UserDefaults.standard.bool(forKey: DefaultsKey.screenOCRRemoveLineBreaks)
         let pasteboardChangeCount = NSPasteboard.general.changeCount
         Task { @MainActor in
-            let outcome = await Task.detached(priority: .userInitiated) { () -> ScreenTextService.Outcome in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> ScreenText.Outcome in
                 // Full size, as Screen OCR reads its capture, so small text
                 // survives; only a picture past the area bound is scaled down.
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -344,24 +338,22 @@ struct ClipboardEntryPreviewSidebar: View {
                                kCGImageSourceCreateThumbnailWithTransform: true,
                                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize] as CFDictionary
                 guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return .empty }
-                return ScreenTextService.outcome(for: image, detectQRCodes: false,
-                                                 removeLineBreaks: removeLineBreaks,
+                return ScreenText.outcome(for: image,
+                                                 removeLineBreaks: false,
                                                  fallbackLanguages: languages)
             }.value
-            finishCopyText(outcome, entryID: entry.id, pasteboardChangeCount: pasteboardChangeCount)
-        }
-    }
-
-    private func finishCopyText(_ outcome: ScreenTextService.Outcome, entryID: UUID,
-                                pasteboardChangeCount: Int) {
-        guard recognizingEntryID == entryID else { return }
-        recognizingEntryID = nil
-        guard pasteboardChangeCount == NSPasteboard.general.changeCount,
-              AppFeature.screenOCR.isAvailable else { return }
-        if case .text(let recognized) = outcome {
-            ScreenTextService.copyRecognizedText(recognized)
-        } else {
-            QuickToolHUD.show(icon: "text.viewfinder", message: l10n.s.ocrNoText)
+            // A recognition started later, or anything copied meanwhile, is
+            // newer than this answer, and Screen OCR turned off drops it.
+            let isLatest = recognizingEntryID == entry.id
+            if isLatest { recognizingEntryID = nil }
+            guard isLatest, pasteboardChangeCount == NSPasteboard.general.changeCount,
+                  AppFeature.capture.isAvailable else { return }
+            if case .text(let recognized) = outcome {
+                ScreenText.copyToPasteboard(recognized)
+                QuickToolHUD.show(icon: "text.viewfinder", message: strings.ocrCopied)
+            } else {
+                QuickToolHUD.show(icon: "text.viewfinder", message: strings.ocrNoText)
+            }
         }
     }
 
@@ -384,5 +376,45 @@ struct ClipboardEntryPreviewSidebar: View {
     private func saveEditing(_ entry: ClipboardHistoryEntry) {
         guard ClipboardHistoryService.shared.updateText(entry, to: draft) else { return }
         cancelEditing()
+    }
+}
+
+/// A full-size capsule for the preview's actions, round like the window's
+/// other controls.
+private struct PreviewActionButtonStyle: ButtonStyle {
+    var isProminent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        PreviewActionButtonBody(configuration: configuration, isProminent: isProminent)
+    }
+}
+
+private struct PreviewActionButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let isProminent: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(isProminent ? Color.white : Color.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background(Capsule(style: .continuous).glassFill(fill))
+            .brightness(isProminent && isEnabled ? (configuration.isPressed ? -0.08 : hovering ? 0.05 : 0) : 0)
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(Capsule(style: .continuous))
+            .onHover { hovering = $0 }
+    }
+
+    private var fill: GlassFill {
+        if isProminent { return .color(.accentColor) }
+        guard isEnabled else { return .control }
+        if configuration.isPressed { return .pressed }
+        return hovering ? .selected : .hover
     }
 }

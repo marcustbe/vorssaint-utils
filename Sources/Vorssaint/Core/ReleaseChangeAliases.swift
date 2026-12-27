@@ -60,6 +60,7 @@ enum ReleaseChangeAliases {
     static func aliases(for feature: AppFeature) -> [Alias] {
         switch feature {
         case .switcher: return ["window switcher", "app switcher", "switcher"]
+        case .altTab: return ["alttab", "alt tab", "alt-tab"]
         case .dockPreview: return ["dock preview", "dock previews"]
         case .dockClick: return ["dock clicks", "dock click", "click the dock icon", "dock icon", "dock actions"]
         case .windowMaximizer: return ["maximize windows", "window maximizer", .exact("Maximize"),
@@ -106,6 +107,7 @@ enum ReleaseChangeAliases {
         case .soundOutputSwitcher: return ["output switcher", "sound output switcher"]
         case .audioPriority: return ["audio device priority"]
         case .micMute: return ["mute microphone", "mic mute", "microphone mute", "muting the microphone"]
+        case .boothMic: return ["booth mic", "booth", "voice processor", "xlr mic"]
         case .musicBlock: return ["music app blocker", "replacement for music", "music launch blocking",
             "music from opening", "unwanted music launches"]
         case .keepAwake: return ["keep awake", "closed lid mode", "keep going with lid closed", "keep-awake"]
@@ -118,8 +120,13 @@ enum ReleaseChangeAliases {
         case .quickToggles: return ["quick toggles"]
         case .quitApps: return ["quit apps", "quit all apps"]
         case .colorPicker: return ["color picker"]
-        case .screenOCR: return ["copy text from screen", "screen ocr"]
+        case .capture: return ["capture", "screenshot", "screenshots", "screen capture", "copy text from screen",
+            "screen ocr", "text capture"]
         case .cleaningMode: return ["cleaning mode"]
+        case .screenOff: return ["turn off the display", "black screen"]
+        case .emojiPicker: return ["emoji picker", "emoji search"]
+        case .teleprompter: return ["teleprompter", "autocue", "prompter"]
+        case .terminal: return ["terminal", "shell", "console", "hotkey terminal"]
         case .mediaTools: return ["media tools", "image conversion", "video editor", "convert media",
             .exact("Media"), "image profiles", "video compression", "gif compression", "video and gif tools",
             "image converter"]
@@ -128,12 +135,13 @@ enum ReleaseChangeAliases {
         case .homebrew: return ["homebrew", "package management", "package manager", "package updates",
             "package jobs"]
         case .appUpdates: return ["app updates", "app update"]
-        case .screenshot: return ["screenshot", "screenshots", "screenshot editor", "screen capture",
-            "screen captures", "recent captures", "window capture", .exact("Window captures"), "magnifier",
-            "capture controls", "capture tool", "capture tools", "capture tool picker", "capture history",
-            "capture guides", "capture links", "capture modes", "capture shortcut", "capture shortcuts"]
         case .cameraPreview: return ["camera preview", "camera mirror"]
         case .radialMenu: return ["radial menu", "radial menus"]
+        case .appRing: return ["app ring", "app switcher ring"]
+        case .trackpadToggle: return ["trackpad toggle", "built-in trackpad"]
+        case .sideButtonScroll: return ["side button scroll", "scroll with the side buttons"]
+        case .trackpadFlip: return ["trackpad flip", "flip trackpad", "magicflip"]
+        case .audioDownload: return ["audio download", "download audio for transcription"]
         case .scratchpad: return ["scratchpad"]
         case .commandBar: return ["command bar", "calculator"]
         case .screenRecorder: return ["screen recording", "screen recordings", "recording", "recordings",
@@ -185,7 +193,7 @@ enum ReleaseChangeAliases {
 
     private static let mousePage: [AppFeature] = [.scrollInverter, .scrollHorizontal, .focusFollowsMouse,
         .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
-        .mouseClickDebounce]
+        .mouseClickDebounce, .sideButtonScroll]
     private static let monitorMetrics: [AppFeature] = [.monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork,
         .monitorDisk, .monitorPower]
     private static let monitorPage: [AppFeature] = monitorMetrics + [.connectedDevices, .fanControl]

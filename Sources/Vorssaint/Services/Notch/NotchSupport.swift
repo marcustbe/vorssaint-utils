@@ -68,9 +68,8 @@ enum NotchModule: String, CaseIterable, Identifiable {
         case .tools: return AppFeature.quickLauncher.isAvailable(in: defaults)
         case .clipboard: return AppFeature.clipboardHistory.isAvailable(in: defaults)
         case .captures:
-            return AppFeature.screenshot.isAvailable(in: defaults)
+            return AppFeature.capture.isAvailable(in: defaults)
                 || AppFeature.screenRecorder.isAvailable(in: defaults)
-                || AppFeature.screenOCR.isAvailable(in: defaults)
                 || AppFeature.colorPicker.isAvailable(in: defaults)
         case .files: return AppFeature.shelf.isAvailable(in: defaults)
         case .scratchpad: return AppFeature.scratchpad.isAvailable(in: defaults)
@@ -1344,7 +1343,7 @@ enum NotchControlItem: String, CaseIterable, Identifiable {
         case .brightness, .keyboardLight: return .feature(.brightness)
         case .keepAwake: return .feature(.keepAwake)
         case .microphone: return .feature(.micMute)
-        case .screenshot: return .feature(.screenshot)
+        case .screenshot: return .feature(.capture)
         case .recording: return .feature(.screenRecorder)
         case .commandBar: return .feature(.commandBar)
         case .scratchpad: return .feature(.scratchpad)
@@ -1365,7 +1364,7 @@ enum NotchControlItem: String, CaseIterable, Identifiable {
         case .keyboardLight: return AppFeature.brightness.isAvailable(in: defaults) && Self.keyboardLightIsSupported()
         case .keepAwake: return AppFeature.keepAwake.isAvailable(in: defaults)
         case .microphone: return AppFeature.micMute.isAvailable(in: defaults)
-        case .screenshot: return AppFeature.screenshot.isAvailable(in: defaults)
+        case .screenshot: return AppFeature.capture.isAvailable(in: defaults)
         case .recording: return AppFeature.screenRecorder.isAvailable(in: defaults)
         case .speedTest: return AppFeature.monitorNetwork.isAvailable(in: defaults) && NotchSupport.modules(in: defaults).contains(.system)
         case .commandBar: return AppFeature.commandBar.isAvailable(in: defaults)
@@ -2079,8 +2078,8 @@ enum NotchSupport {
             return modules(in: defaults).contains(.clipboard)
                 && defaults.bool(forKey: DefaultsKey.clipboardHistoryEnabled)
         case .capture:
-            return AppFeature.screenshot.isAvailable(in: defaults)
-                && modules(in: defaults).contains(.captures)
+            // Fed by the removed screenshot tool's previews; nothing raises it now.
+            return false
         case .track: return modules(in: defaults).contains(.music)
         // A layout notice needs no feature of its own, only its own toggle.
         case .inputSource: return true

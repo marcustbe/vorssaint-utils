@@ -1,0 +1,5 @@
+module ShortcutRecorder {
+    umbrella header "ShortcutRecorder/ShortcutRecorder.h"
+    export *
+    module * { export * }
+}

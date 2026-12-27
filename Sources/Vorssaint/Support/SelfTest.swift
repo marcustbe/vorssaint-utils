@@ -105,7 +105,8 @@ enum SelfTest {
                 failures.append("Keep Awake icon \(style.rawValue)")
                 continue
             }
-            if image.size != BlackHoleGlyph.pointSize {
+            if image.size.height != BlackHoleGlyph.pointSize.height
+                || image.size.width > BlackHoleGlyph.pointSize.width {
                 failures.append("Keep Awake icon size \(style.rawValue)")
             }
             // image.size stays correct even when the symbol inside it is scaled
@@ -115,15 +116,17 @@ enum SelfTest {
             }
         }
 
-        // A symbol chosen for the menu bar shares the active symbols' canvas,
-        // so every one the gallery offers must fit it; a name this Mac lacks
+        // A symbol chosen for the menu bar gets a canvas fitted to its ink,
+        // no wider than the mark's, so every one the gallery offers must fit; a name this Mac lacks
         // must leave the mark, never an empty item.
         for name in Defaults.menuBarIconGallery {
             guard let symbol = BlackHoleGlyph.customMark(named: name) else {
                 failures.append("menu bar gallery symbol \(name)")
                 continue
             }
-            if symbol.size != BlackHoleGlyph.pointSize || inkTouchesEdge(of: symbol) {
+            if symbol.size.height != BlackHoleGlyph.pointSize.height
+                || symbol.size.width > BlackHoleGlyph.pointSize.width
+                || inkTouchesEdge(of: symbol) {
                 failures.append("menu bar gallery symbol \(name) does not fit its canvas")
             }
         }

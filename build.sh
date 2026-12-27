@@ -389,6 +389,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/WallpaperStrings.swift
         Sources/Vorssaint/Services/Wallpaper/WallpaperSupport.swift
         Sources/Vorssaint/UI/MenuPanel/WallpaperThumbnailView.swift
+        Sources/Vorssaint/UI/GlassFill.swift
         Sources/Vorssaint/Core/ScratchpadStrings.swift
         Sources/Vorssaint/Core/FinderRenameStrings.swift
         Sources/Vorssaint/Core/FinderNewFileStrings.swift
@@ -398,6 +399,23 @@ if (( TEST )); then
         Sources/Vorssaint/Core/CommandBarStrings.swift
         Sources/Vorssaint/Core/FeedbackStrings.swift
         Sources/Vorssaint/Core/RadialMenuStrings.swift
+        Sources/Vorssaint/Core/AppRingStrings.swift
+        Sources/Vorssaint/Core/AltTabStrings.swift
+        Sources/Vorssaint/Core/EmojiPickerStrings.swift
+        Sources/Vorssaint/Core/TeleprompterStrings.swift
+        Sources/Vorssaint/Services/Teleprompter/TeleprompterSupport.swift
+        Sources/Vorssaint/Core/TerminalStrings.swift
+        Sources/Vorssaint/Services/Terminal/TerminalSupport.swift
+        Sources/Vorssaint/Services/AppRing/AppRingSupport.swift
+        Sources/Vorssaint/Services/GlobeKey/GlobeKeySupport.swift
+        Sources/Vorssaint/Core/PersonalToolsStrings.swift
+        Sources/Vorssaint/Services/Capture/CaptureSupport.swift
+        Sources/Vorssaint/Services/Explain/ExplainSupport.swift
+        Sources/Vorssaint/Services/Explain/ExplainJournal.swift
+        Sources/Vorssaint/Services/TrackpadToggle/TrackpadToggleSupport.swift
+        Sources/Vorssaint/Services/TrackpadFlip/TrackpadFlipSupport.swift
+        Sources/Vorssaint/Services/SideButtonScroll/SideButtonScrollSupport.swift
+        Sources/Vorssaint/Services/AudioDownload/AudioDownloadSupport.swift
         Sources/Vorssaint/Core/MenuBarAppearanceStrings.swift
         Sources/Vorssaint/Core/AppAppearance.swift
         Sources/Vorssaint/Core/AppearanceStrings.swift
@@ -418,6 +436,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/RadialMenu/RadialMenuSupport.swift
         Sources/Vorssaint/Services/QuickTools/ScratchpadSupport.swift
         Sources/Vorssaint/Services/QuickTools/ScratchpadStore.swift
+        Sources/Vorssaint/Services/QuickTools/ScratchpadSync.swift
+        Sources/Vorssaint/Services/QuickTools/ScratchpadCLI.swift
         Sources/Vorssaint/Services/KillProcess/KillProcessSupport.swift
         Sources/Vorssaint/Services/Recorder/RecorderSupport.swift
         Sources/Vorssaint/Services/Recorder/RecorderSampleTiming.swift
@@ -457,6 +477,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/FeatureStrings.swift
         Sources/Vorssaint/Core/KillProcessStrings.swift
         Sources/Vorssaint/Core/PortManagerStrings.swift
+        Sources/Vorssaint/Core/BoothStrings.swift
         Sources/Vorssaint/Core/WhatsAppDownloadStrings.swift
         Sources/Vorssaint/Core/WhatsAppOrganizerStrings.swift
         Sources/Vorssaint/Core/ReleaseNotes.swift
@@ -500,6 +521,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Shelf/ShelfFilePromiseTransfer.swift
         Sources/Vorssaint/Core/ShelfPromiseDeliveryStrings.swift
         Sources/Vorssaint/Services/Finder/FinderRenameSupport.swift
+        Sources/Vorssaint/Services/Finder/FinderCopyPathSupport.swift
         Sources/Vorssaint/Services/Update/UpdateInstallerSupport.swift
         Sources/Vorssaint/Services/Update/UpdateServiceSupport.swift
         Sources/Vorssaint/Services/InstalledApps.swift
@@ -548,6 +570,11 @@ if (( TEST )); then
         Sources/Vorssaint/Services/CommandBar/CommandBarCalculator.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarColors.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarEmoji.swift
+        Sources/Vorssaint/Services/EmojiPicker/EmojiPickerData.swift
+        Sources/Vorssaint/Services/EmojiPicker/EmojiPickerSupport.swift
+        Sources/Vorssaint/Services/EmojiPicker/SymbolPickerSupport.swift
+        Sources/Vorssaint/Services/EmojiPicker/SymbolOutline.swift
+        Sources/Vorssaint/Services/EmojiPicker/SymbolPickerCharacters.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarLinks.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarDates.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarRowShortcuts.swift
@@ -559,10 +586,6 @@ if (( TEST )); then
         Sources/Vorssaint/Services/QuickTools/QuickTogglesSupport.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotCapturePolicy.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotSupport.swift
-        Sources/Vorssaint/Services/QuickTools/ScreenshotCanvasSupport.swift
-        Sources/Vorssaint/Services/QuickTools/ScreenshotImageImport.swift
-        Sources/Vorssaint/Services/Media/MediaImageProcessing.swift
-        Sources/Vorssaint/Services/QuickTools/ScreenshotImageFile.swift
         Sources/Vorssaint/UI/Settings/ScreenCaptureToolPicker.swift
         Sources/Vorssaint/UI/Settings/MonitorToken.swift
         Sources/Vorssaint/Services/QuickTools/ScreenshotRenderer.swift
@@ -673,6 +696,54 @@ if (( ! DEV )); then
 fi
 APP_OBJECT_DIR="build/objects/$EXECUTABLE"
 mkdir -p build "$APP_OBJECT_DIR"
+# SwiftTerm (vendored, MIT; see Sources/SwiftTerm/README.md) is its own module,
+# always optimized, and rebuilt only when one of its files changed: a full
+# optimized compile takes most of a minute.
+SWIFTTERM_DIR="build/objects/SwiftTerm"
+SWIFTTERM_LIB="$SWIFTTERM_DIR/libSwiftTerm.a"
+SWIFTTERM_SOURCES=(Sources/SwiftTerm/**/*.swift)
+if [[ ! -f "$SWIFTTERM_LIB" || -n "$(find Sources/SwiftTerm build.sh -newer "$SWIFTTERM_LIB" \( -name '*.swift' -o -name build.sh \) 2>/dev/null | head -1)" ]]; then
+    echo "▸ Compiling SwiftTerm…"
+    mkdir -p "$SWIFTTERM_DIR"
+    swiftc -O -wmo -parse-as-library -swift-version 6 -suppress-warnings \
+        -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" \
+        -module-name SwiftTerm -emit-library -static \
+        -emit-module -emit-module-path "$SWIFTTERM_DIR/SwiftTerm.swiftmodule" \
+        "${SWIFTTERM_SOURCES[@]}" -o "$SWIFTTERM_LIB"
+fi
+SWIFTTERM_FLAGS=(-I "$SWIFTTERM_DIR" -L "$SWIFTTERM_DIR" -lSwiftTerm)
+# AltTab (GPL-3.0 port of lwouis/alt-tab-macos; see Sources/AltTab/README.md) is
+# its own Swift 5 module with two small Objective-C libraries (ShortcutRecorder,
+# ObjCExceptionCatcher). Like SwiftTerm it is optimized and rebuilt only when
+# one of its files changed.
+ALTTAB_DIR="build/objects/AltTab"
+ALTTAB_LIB="$ALTTAB_DIR/libAltTab.a"
+ALTTAB_SUPPORT_LIB="$ALTTAB_DIR/libAltTabSupport.a"
+ALTTAB_SOURCES=(Sources/AltTab/**/*.swift)
+ALTTAB_MODULE_FLAGS=(-I Sources/AltTabObjC/include -I Sources/ShortcutRecorder/include
+    -Xcc -I -Xcc Sources/ShortcutRecorder/include/ShortcutRecorder)
+if [[ ! -f "$ALTTAB_LIB" || -n "$(find Sources/AltTab Sources/AltTabObjC Sources/ShortcutRecorder build.sh -newer "$ALTTAB_LIB" \( -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name build.sh \) 2>/dev/null | head -1)" ]]; then
+    echo "▸ Compiling AltTab…"
+    mkdir -p "$ALTTAB_DIR/objc"
+    rm -f "$ALTTAB_DIR"/objc/*.o(N)
+    for source in Sources/ShortcutRecorder/*.m Sources/AltTabObjC/*.m; do
+        clang -w -c -fobjc-arc -fmodules -O2 -target "$TARGET" -isysroot "$SDK" \
+            -I Sources/AltTabObjC/include -I Sources/ShortcutRecorder/include \
+            -I Sources/ShortcutRecorder/include/ShortcutRecorder \
+            "$source" -o "$ALTTAB_DIR/objc/${source:t:r}.o"
+    done
+    rm -f "$ALTTAB_SUPPORT_LIB"
+    ar rcs "$ALTTAB_SUPPORT_LIB" "$ALTTAB_DIR"/objc/*.o
+    swiftc -O -wmo -parse-as-library -swift-version 5 -suppress-warnings \
+        -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${ALTTAB_MODULE_FLAGS[@]}" \
+        -F "$SDK/System/Library/PrivateFrameworks" \
+        -module-name AltTab -emit-library -static \
+        -emit-module -emit-module-path "$ALTTAB_DIR/AltTab.swiftmodule" \
+        "${ALTTAB_SOURCES[@]}" -o "$ALTTAB_LIB"
+fi
+ALTTAB_FLAGS=(-I "$ALTTAB_DIR" "${ALTTAB_MODULE_FLAGS[@]}" -L "$ALTTAB_DIR" -lAltTab -lAltTabSupport
+    -F "$SDK/System/Library/PrivateFrameworks" -framework SkyLight -framework Carbon
+    -Xlinker -weak_framework -Xlinker ScreenCaptureKit)
 APP_OUTPUT_FILE_MAP="$APP_OBJECT_DIR/output-file-map.json"
 write_swift_output_file_map "$APP_OUTPUT_FILE_MAP" "$APP_OBJECT_DIR" "${APP_SOURCES[@]}"
 # Without -j the driver compiles one file at a time, and without batch mode
@@ -683,7 +754,7 @@ swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysc
     -output-file-map "$APP_OUTPUT_FILE_MAP" \
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
     "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" \
-    "${BUILD_VARIANT_FLAGS[@]}" \
+    "${BUILD_VARIANT_FLAGS[@]}" "${SWIFTTERM_FLAGS[@]}" "${ALTTAB_FLAGS[@]}" \
     "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" -o "build/$EXECUTABLE"
 xcrun dyld_info -imports "build/$EXECUTABLE" | awk -f Tests/AudioTapImports.awk
 
@@ -762,6 +833,9 @@ mkdir -p "$STAGE/Contents/Frameworks"
 cp "build/$NOW_PLAYING_ADAPTER" "$STAGE/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
 cp Resources/now-playing.pl "$STAGE/Contents/Resources/now-playing.pl"
 cp Resources/agent-prices.json "$STAGE/Contents/Resources/agent-prices.json"
+# Booth Mic's virtual microphone (a renamed BlackHole, GPL-3; source in
+# ../Booth/Driver). Installed to /Library/Audio/Plug-Ins/HAL from Settings.
+ditto Resources/Booth.driver "$STAGE/Contents/Resources/Booth.driver"
 cp Resources/com.vorssaint.utils.fan-control.plist \
     "$STAGE/Contents/Library/LaunchDaemons/$FAN_HELPER_ID.plist"
 cp Resources/Info.plist "$STAGE/Contents/Info.plist"
@@ -829,6 +903,10 @@ if [[ -d Resources/Images ]]; then
     mkdir -p "$STAGE/Contents/Resources/Images"
     cp Resources/Images/* "$STAGE/Contents/Resources/Images/"
 fi
+# AltTab's images, strings and font, and ShortcutRecorder's (found by that name).
+mkdir -p "$STAGE/Contents/Resources/AltTab.bundle" "$STAGE/Contents/Resources/ShortcutRecorder_ShortcutRecorder.bundle"
+cp -R Resources/AltTab/ "$STAGE/Contents/Resources/AltTab.bundle/"
+cp -R Resources/ShortcutRecorder/ "$STAGE/Contents/Resources/ShortcutRecorder_ShortcutRecorder.bundle/"
 xattr -c -r "$STAGE" 2>/dev/null || true
 
 # Signing, in order of preference:
