@@ -4,8 +4,8 @@
 import AVFoundation
 
 /// The two soft ticks of the recording bar: two notes going up as it pops in,
-/// the same two going down as it pops out. Made in code and played off the main
-/// thread, so a sleeping sound output never holds up the start. The first is
+/// the same two going down as it pops out. `start.wav` and `end.wav` in the
+/// "Explain Sounds" folder take their place. Played off the main thread, so a sleeping sound output never holds up the start. The first is
 /// over before the mic is listened to (`ExplainVoiceRecorder.setSilentUntil`)
 /// and the second comes after it closed, so neither is in the recording.
 final class ExplainSounds: @unchecked Sendable {
@@ -36,18 +36,30 @@ final class ExplainSounds: @unchecked Sendable {
             MainActor.assumeIsolated { answer.give(ProcessInfo.processInfo.systemUptime) }
         }
         queue.async {
-            let player = self.players[tick] ?? (try? AVAudioPlayer(data: Self.wave(tick)))
+            let player = self.players[tick] ?? Self.player(tick)
             self.players[tick] = player
             player?.currentTime = 0
             player?.play()
             let now = ProcessInfo.processInfo.systemUptime
             if tick == .start, now - asked > Self.patience { player?.stop() }
+            let length = player?.duration ?? 0
             // The way through the output, the room and the mic.
             let tail = ExplainOutputMute.outputIsBluetooth ? 0.3 : 0.08
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { answer.give(now + Self.duration + tail) }
+                MainActor.assumeIsolated { answer.give(now + length + tail) }
             }
         }
+    }
+
+    /// His own sound files, kept out of the app and its repository.
+    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("com.vorssaint.utils/Explain Sounds", isDirectory: true)
+
+    private static func player(_ tick: Tick) -> AVAudioPlayer? {
+        let file = folder?.appendingPathComponent(tick == .start ? "start.wav" : "end.wav")
+        // A long file would keep the voice silent for as long as it plays.
+        if let file, let own = try? AVAudioPlayer(contentsOf: file), own.duration <= 1 { return own }
+        return try? AVAudioPlayer(data: wave(tick))
     }
 
     /// Passes on the first answer only.
