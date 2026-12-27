@@ -49,7 +49,7 @@ final class ExplainClock: @unchecked Sendable {
 /// start a new Ghost chat with the recording, pause, pen, start over and throw away. It is left out of the frames, never takes
 /// the keyboard or comes forward, so the paste at the end still lands in
 /// the app you were in. Drag it from anywhere, its
-/// buttons too. It pops in and out. Plain AppKit views: SwiftUI
+/// buttons too. It fades up into focus and back out. Plain AppKit views: SwiftUI
 /// buttons in a panel that is never key dropped clicks after the first few.
 @MainActor
 final class ExplainToolbar {
@@ -98,7 +98,7 @@ final class ExplainToolbar {
     private static let bottomGap: CGFloat = 28
     private static let height: CGFloat = 48
     private static let inset: CGFloat = 6
-    /// Clear room around the bar in its window, for the pop's overshoot.
+    /// Clear room around the bar in its window, for the rise as it fades in.
     private static let margin: CGFloat = 12
 
     private static func bar(in window: NSRect) -> NSRect { window.insetBy(dx: margin, dy: margin) }
@@ -112,6 +112,11 @@ final class ExplainToolbar {
     private var penButton: BarButton?
     private var restartButton: BarButton?
     private var discardButton: BarButton?
+    private var buttons: [BarButton] {
+        [stopButton, chatButton, pauseButton, penButton, restartButton, discardButton].compactMap { $0 }
+    }
+    private var widthLink: CADisplayLink?
+    private var middle: CGFloat = 0
 
     init() {
         model.onChange = { [weak self] in self?.refresh() }
@@ -137,7 +142,7 @@ final class ExplainToolbar {
         }
         isClosing = false
         panel.ignoresMouseEvents = false
-        pop(panel, open: true)
+        fade(panel, open: true)
         panel.orderFrontRegardless()
     }
 
@@ -145,47 +150,60 @@ final class ExplainToolbar {
         panel.setFrameOrigin(NSPoint(x: barOrigin.x - Self.margin, y: barOrigin.y - Self.margin))
     }
 
-    /// Pops the bar in (a small spring up from 80%) or out (quickly down and
-    /// away). With Reduce Motion it only fades. Only the layer moves: the
-    /// window is on screen at once, so the frames can leave it out.
-    private func pop(_ panel: NSPanel, open: Bool, then done: (() -> Void)? = nil) {
+    private static let rise: CGFloat = 8
+    private static let blurName = "explainFocus"
+
+    /// Fades the bar up into focus, or quicker back out: the glass fades and
+    /// rises a few points while the buttons on it come out of a blur. The
+    /// glass itself is never blurred, or it loses what it samples behind it.
+    /// With Reduce Motion it only fades. Only layers move: the window is on
+    /// screen at once, so the frames can leave it out.
+    private func fade(_ panel: NSPanel, open: Bool, then done: (() -> Void)? = nil) {
         guard let layer = panel.contentView?.layer else { done?(); return }
+        let row = panel.contentView.flatMap(Self.stack(in:))?.layer
         layer.removeAllAnimations()
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let (width, height) = (layer.bounds.width / 2, layer.bounds.height / 2)
-        var small = CATransform3DMakeTranslation(width, height, 0)
-        small = CATransform3DScale(small, 0.8, 0.8, 1)
-        small = CATransform3DTranslate(small, -width, -height, 0)
+        row?.removeAllAnimations()
+        row?.filters = nil
+        let duration: CFTimeInterval = open ? 0.32 : 0.18
 
         CATransaction.begin()
-        CATransaction.setCompletionBlock(done)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = open ? 0 : 1
-        fade.toValue = open ? 1 : 0
-        fade.duration = open ? 0.12 : 0.15
-        fade.fillMode = .both
-        fade.isRemovedOnCompletion = open
-        layer.add(fade, forKey: "fade")
-        if !reduced {
-            let scale: CABasicAnimation
-            if open {
-                let spring = CASpringAnimation(keyPath: "transform")
-                spring.stiffness = 420
-                spring.damping = 24
-                spring.duration = spring.settlingDuration
-                scale = spring
-            } else {
-                scale = CABasicAnimation(keyPath: "transform")
-                scale.duration = 0.15
-                scale.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                // A filter left in place, even at no radius, keeps an extra render pass.
+                if open, self?.isClosing == false { row?.filters = nil }
+                done?()
             }
-            scale.fromValue = open ? small : CATransform3DIdentity
-            scale.toValue = open ? CATransform3DIdentity : small
-            scale.fillMode = .both
-            scale.isRemovedOnCompletion = open
-            layer.add(scale, forKey: "scale")
+        }
+        func animate(_ target: CALayer, _ keyPath: String, hidden: CGFloat, shown: CGFloat) {
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = open ? hidden : shown
+            animation.toValue = open ? shown : hidden
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: open ? .easeOut : .easeIn)
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = open
+            target.add(animation, forKey: keyPath)
+        }
+        animate(layer, "opacity", hidden: 0, shown: 1)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animate(layer, "transform.translation.y", hidden: -Self.rise, shown: 0)
+            if let row, let blur = Self.makeBlur() {
+                row.filters = [blur]
+                animate(row, "filters.\(Self.blurName).inputRadius", hidden: 8, shown: 0)
+            }
         }
         CATransaction.commit()
+    }
+
+    /// Core Animation's own blur, as the notch uses for arriving content.
+    /// Without it the bar only fades and rises.
+    private static func makeBlur() -> NSObject? {
+        let make = NSSelectorFromString("filterWithType:")
+        guard let type = NSClassFromString("CAFilter") as? NSObject.Type, type.responds(to: make),
+              let filter = type.perform(make, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return nil }
+        filter.setValue(blurName, forKey: "name")
+        filter.setValue(0, forKey: "inputRadius")
+        return filter
     }
 
     /// Moves the bar along when the pointer goes to another screen, to the
@@ -215,7 +233,7 @@ final class ExplainToolbar {
         guard let panel, panel.isVisible, !isClosing else { return }
         isClosing = true
         panel.ignoresMouseEvents = true
-        pop(panel, open: false) { [weak self] in
+        fade(panel, open: false) { [weak self] in
             MainActor.assumeIsolated {
                 // Not when a new take brought it back meanwhile.
                 guard let self, self.isClosing else { return }
@@ -312,15 +330,58 @@ final class ExplainToolbar {
         fitPanel()
     }
 
-    /// Keeps the bar's middle in place when a button grows ("Delete").
+    /// Eases the buttons to the widths their labels need now ("10:00",
+    /// "Delete"); the bar follows them around its middle. A change on the way
+    /// carries on from the width and speed it had. At once while the bar is
+    /// off screen or leaving, and with Reduce Motion.
     private func fitPanel() {
-        guard let panel, let row = panel.contentView.flatMap(Self.stack(in:)) else { return }
-        row.layoutSubtreeIfNeeded()
+        guard let panel, let view = panel.contentView else { return }
+        guard panel.isVisible, !isClosing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopWidthLink()
+            buttons.forEach { $0.settleWidth() }
+            sizePanel(panel)
+            return
+        }
+        guard widthLink == nil, buttons.contains(where: { !$0.isWidthSettled }) else { return }
+        let link = view.displayLink(target: WidthTicker { [weak self] in self?.stepWidths(by: $0) },
+                                    selector: #selector(WidthTicker.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        widthLink = link
+    }
+
+    private func stepWidths(by interval: TimeInterval) {
+        guard let panel else { return }
+        // Windows sit on whole points: a point on each side at a time, so the
+        // middle never wobbles.
+        buttons.forEach { $0.stepWidth(by: interval, snap: 2) }
+        sizePanel(panel)
+        if buttons.allSatisfy(\.isWidthSettled) { stopWidthLink() }
+    }
+
+    private func stopWidthLink() {
+        widthLink?.invalidate()
+        widthLink = nil
+    }
+
+    private func sizePanel(_ panel: NSPanel) {
+        guard let row = panel.contentView.flatMap(Self.stack(in:)) else { return }
         let width = row.fittingSize.width + Self.margin * 2
-        guard abs(width - panel.frame.width) > 0.5 else { return }
-        let frame = NSRect(x: (panel.frame.midX - width / 2).rounded(), y: panel.frame.minY,
+        guard abs(width - panel.frame.width) > 0.1 else { return }
+        // Rounding would add up to a drift, so the exact middle is kept until
+        // the bar is moved.
+        if abs(middle - panel.frame.midX) > 0.5 { middle = panel.frame.midX }
+        let frame = NSRect(x: (middle - width / 2).rounded(.down), y: panel.frame.minY,
                            width: width, height: panel.frame.height)
         panel.setFrame(frame, display: true)
+    }
+
+    /// The display link's target; the link keeps it alive.
+    private final class WidthTicker: NSObject {
+        private let step: (TimeInterval) -> Void
+        init(step: @escaping (TimeInterval) -> Void) { self.step = step }
+        @objc func tick(_ link: CADisplayLink) {
+            step(min(max(link.targetTimestamp - link.timestamp, 1.0 / 240), 1.0 / 30))
+        }
     }
 
     private static func stack(in view: NSView) -> NSStackView? {
@@ -351,13 +412,15 @@ final class ExplainToolbar {
         chatButton = chat
         updateChatTip()
 
-        let row = NSStackView(views: [stop, Divider(), pause, pen, Divider(), restart, discard, Divider(), chat])
+        let row = NSStackView(views: [stop, Divider(), pause, pen, Divider(), restart, discard, chat])
+        row.wantsLayer = true
         row.orientation = .horizontal
         row.spacing = 2
         row.alignment = .centerY
         row.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
         row.translatesAutoresizingMaskIntoConstraints = false
         stop.title = Self.clock(0)
+        stop.settleWidth()
         let width = row.fittingSize.width
 
         let window = NSRect(x: 0, y: 0, width: width + Self.margin * 2, height: Self.height + Self.margin * 2)
@@ -403,8 +466,7 @@ final class ExplainToolbar {
         panel.setContentSize(window.size)
         panel.onDragStart = { [weak self] in
             guard let self else { return }
-            for button in [self.stopButton, self.chatButton, self.pauseButton, self.penButton,
-                           self.restartButton, self.discardButton] { button?.cancelPress() }
+            self.buttons.forEach { $0.cancelPress() }
         }
         return panel
     }
@@ -427,7 +489,8 @@ final class ExplainToolbar {
         private static let threshold: CGFloat = 4
 
         var onDragStart: (() -> Void)?
-        private var press: (pointer: NSPoint, origin: NSPoint)?
+        /// By the bar's middle, which stays put when its width changes.
+        private var press: (pointer: NSPoint, midX: CGFloat, y: CGFloat)?
         private var isDragging = false
 
         override var canBecomeKey: Bool { false }
@@ -436,7 +499,7 @@ final class ExplainToolbar {
         override func sendEvent(_ event: NSEvent) {
             switch event.type {
             case .leftMouseDown:
-                press = (Self.pointer(), frame.origin)
+                press = (Self.pointer(), frame.midX, frame.minY)
                 isDragging = false
             case .leftMouseDragged:
                 guard let press else { break }
@@ -447,7 +510,7 @@ final class ExplainToolbar {
                     isDragging = true
                     onDragStart?()
                 }
-                setFrameOrigin(NSPoint(x: press.origin.x + moved.x, y: press.origin.y + moved.y))
+                setFrameOrigin(NSPoint(x: (press.midX + moved.x - frame.width / 2).rounded(.down), y: press.y + moved.y))
                 return
             case .leftMouseUp:
                 press = nil
@@ -473,7 +536,6 @@ private final class BarButton: NSView {
     var title: String = "" {
         didSet {
             guard title != oldValue else { return }
-            invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
@@ -484,7 +546,6 @@ private final class BarButton: NSView {
     var label: String? {
         didSet {
             guard label != oldValue else { return }
-            invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
@@ -539,20 +600,61 @@ private final class BarButton: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: NSSize {
+    /// The width on screen now, on its way to `naturalWidth`.
+    private lazy var shownWidth: CGFloat = naturalWidth
+    private var exactWidth: CGFloat = 0
+    private var widthSpeed: CGFloat = 0
+    var isWidthSettled: Bool { shownWidth == naturalWidth }
+
+    func settleWidth() {
+        widthSpeed = 0
+        show(width: naturalWidth)
+    }
+
+    /// One step of a spring that never overshoots, about a quarter second.
+    func stepWidth(by interval: TimeInterval, snap: CGFloat) {
+        let target = naturalWidth
+        guard shownWidth != target else { return }
+        if widthSpeed == 0 { exactWidth = shownWidth }
+        let stiffness: CGFloat = 22
+        let time = CGFloat(interval)
+        let away = exactWidth - target
+        let pull = widthSpeed + stiffness * away
+        let decay = exp(-stiffness * time)
+        exactWidth = target + (away + pull * time) * decay
+        widthSpeed = (widthSpeed - pull * stiffness * time) * decay
+        if abs(exactWidth - target) < 0.4, abs(widthSpeed) < 20 {
+            settleWidth()
+        } else {
+            // Counted from the target, so the last step is a whole one too.
+            let width = target + ((exactWidth - target) / snap).rounded(.awayFromZero) * snap
+            show(width: widthSpeed > 0 ? max(width, shownWidth) : min(width, shownWidth))
+        }
+    }
+
+    private func show(width: CGFloat) {
+        guard width != shownWidth else { return }
+        shownWidth = width
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: shownWidth, height: side) }
+
+    /// The width the current label needs.
+    private var naturalWidth: CGFloat {
         switch kind {
         case .icon:
-            guard let label else { return NSSize(width: side, height: side) }
+            guard let label else { return side }
             let text = (label as NSString).size(withAttributes: [.font: Self.labelFont]).width
-            return NSSize(width: (12 + 16 + 5 + text + 14).rounded(.up), height: side)
+            return (12 + 16 + 5 + text + 14).rounded(.up)
         case .send:
-            return NSSize(width: side, height: side)
+            return side
         case .stop:
-            // Width for "00:00" so the bar never changes size as time runs;
-            // wider only for a longer title ("0:04 · No mic sound").
-            let clock = ("00:00" as NSString).size(withAttributes: [.font: Self.titleFont]).width
-            let text = max(clock, (title as NSString).size(withAttributes: [.font: Self.titleFont]).width)
-            return NSSize(width: (6 + 24 + 7 + text + 12).rounded(.up), height: side)
+            // Hugs the time, whose digits are all as wide: the bar only grows
+            // at 10:00 and for a longer title ("0:04 · No mic sound").
+            let text = (title as NSString).size(withAttributes: [.font: Self.titleFont]).width
+            return (6 + 24 + 7 + text + 12).rounded(.up)
         }
     }
 
@@ -616,6 +718,8 @@ private final class BarButton: NSView {
             shape.fill()
         }
 
+        // A label shows as far as the button has grown for it.
+        if !isWidthSettled { shape.addClip() }
         switch kind {
         case .stop:
             let dot = NSRect(x: 6, y: (bounds.height - 24) / 2, width: 24, height: 24)
@@ -662,7 +766,8 @@ private final class BarButton: NSView {
                           withAttributes: attributes)
                 return
             }
-            let origin = NSPoint(x: ((bounds.width - image.size.width) / 2).rounded(),
+            // From the button's own size: it holds still while "Delete" folds away.
+            let origin = NSPoint(x: ((side - image.size.width) / 2).rounded(),
                                  y: ((bounds.height - image.size.height) / 2).rounded())
             tinted.draw(at: origin, from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.3)
         }
