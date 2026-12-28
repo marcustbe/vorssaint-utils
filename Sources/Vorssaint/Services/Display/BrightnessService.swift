@@ -804,7 +804,7 @@ final class BrightnessService: ObservableObject {
     /// page appears, so the sliders match changes made elsewhere (brightness
     /// keys, System Settings, the monitor's own buttons).
     func refresh(force: Bool = false) {
-        guard running, !displayPowerIsSuspended else { return }
+        guard running, !displayPowerIsSuspended, !ScreenOffManager.isDark else { return }
         let topology = Self.currentTopology()
         let previousDisplays = displays
         stateLock.lock()
@@ -2957,35 +2957,6 @@ final class BrightnessService: ObservableObject {
     }
 
     // MARK: - DDC power (Turn off the display)
-
-    /// Puts a DDC monitor in DPM off (VCP 0xD6 = 4) or back on (1), so its
-    /// backlight goes out instead of showing black. Does nothing for displays
-    /// without a DDC route. Runs on the work queue, after any pending write;
-    /// `wait` blocks until it is sent.
-    func setDDCPower(_ on: Bool, for ids: [CGDirectDisplayID], wait: Bool = false) {
-        guard !ids.isEmpty else { return }
-        let work = { [weak self] in
-            guard let self else { return }
-            for id in ids {
-                self.stateLock.lock()
-                let route = self.routes[id]
-                self.stateLock.unlock()
-                guard let route, route.method == .ddc, let service = route.service else { continue }
-                let packet = BrightnessSupport.writePacket(code: BrightnessSupport.powerModeCode,
-                                                           value: on ? 1 : 4)
-                let ok = self.ddcSend(to: id, service: service, chip: route.chipAddress, packet: packet)
-                Self.log.log("ddc power display \(id) on \(on) ok \(ok)")
-            }
-        }
-        if wait { workQueue.sync(execute: work) } else { workQueue.async(execute: work) }
-    }
-
-    /// External displays Vorssaint drives over DDC.
-    var ddcDisplayIDs: [CGDirectDisplayID] {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return routes.compactMap { $0.value.method == .ddc ? $0.key : nil }
-    }
 
     /// Commit retry state with the same generation that publishes the routes, on main.
     private func acceptRebuildForPublication(generation: Int, online: Set<CGDirectDisplayID>,

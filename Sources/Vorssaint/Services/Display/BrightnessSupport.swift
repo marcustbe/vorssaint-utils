@@ -58,8 +58,6 @@ enum BrightnessSupport {
         pending ?? probed
     }
 
-    /// VCP code for the display's power mode (1 on, 4 DPM off).
-    static let powerModeCode: UInt8 = 0xD6
 
     /// Only backlight readings and successful hardware writes belong here.
     /// Gamma and extended slider levels have a different scale. All state dies
