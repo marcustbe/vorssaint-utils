@@ -363,6 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let bundleChange = quittingForBundleChange
         quittingForBundleChange = false
         if terminationPreparationPending { return .terminateLater }
+        if !bundleChange, ExplainTakeGuard.refusesQuit {
+            NSLog("Vorssaint: a quit was turned down, an Explain recording is running")
+            return .terminateCancel
+        }
         // Video delivery needs the main queue and may open an editor. Decline
         // this quit before AppKit enters its modal wait or we close admission.
         if !bundleChange, ScreenRecorderService.shared.shouldCancelTerminationForVideo() {

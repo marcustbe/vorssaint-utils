@@ -1034,6 +1034,31 @@ stop_process() {
     return 1
 }
 
+# True while the installed app has an Explain recording going (paused, saving
+# and sending count). The app holds these files open and the system closes them
+# when it ends, so nothing an old crash left behind counts.
+explain_take_is_running() {
+    local -a held=("$HOME/Library/Application Support/$APP_BUNDLE_ID/explain-take-running"(N))
+    # Builds from before the first file existed.
+    (( DEV )) || held+=("$HOME/Pictures/Explain/.unfinished"/*/*(N.))
+    (( ${#held} )) || return 1
+    [[ -n "$(/usr/sbin/lsof -t -- "${held[@]}" 2>/dev/null)" ]]
+}
+
+# Never cuts off a recording: waits for it, then gives up with nothing touched.
+wait_for_explain_take() {
+    explain_take_is_running || return 0
+    local minutes="${EXPLAIN_WAIT_MINUTES:-5}"
+    echo "▸ An Explain recording is running; waiting up to $minutes min for it to end…"
+    local deadline=$(( SECONDS + minutes * 60 ))
+    while (( SECONDS < deadline )); do
+        sleep 1
+        explain_take_is_running || return 0
+    done
+    echo "✗ Not installed: an Explain recording is still running. The app and the recording are untouched; run this again when it's done." >&2
+    return 1
+}
+
 wait_for_install_metadata() {
     local bundle="$1"
     local missing
@@ -1084,6 +1109,7 @@ fi
 
 if (( INSTALL )); then
     echo "▸ Installing into /Applications…"
+    wait_for_explain_take || exit 1
     stop_process "$EXECUTABLE"
     # Only an official install replaces the pre-rename official apps. The
     # Developer variant must coexist with them just as it does with Vorssaint.

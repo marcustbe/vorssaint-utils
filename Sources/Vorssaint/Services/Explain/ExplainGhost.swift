@@ -3,9 +3,10 @@
 
 import AppKit
 
-/// Starts a new chat in Ghost (Marcus's T3 Code) with a finished recording
-/// attached, through Ghost's own command line tool (`t3 thread start
-/// --attach`). The chat starts working on it straight away.
+/// Sends a finished recording to Ghost (Marcus's T3 Code) as an attachment,
+/// through Ghost's own command line tool: into the chat already on it (`t3
+/// thread send --attach`, read during its current turn) or as a new chat
+/// (`t3 thread start --attach`), which starts working on it straight away.
 enum ExplainGhost {
     typealias Project = ExplainSupport.ChatProject
 
@@ -13,11 +14,12 @@ enum ExplainGhost {
         let errorDescription: String?
         /// Ghost isn't up (yet), so asking again may work.
         var isNotRunning = false
+        /// No answer in time: sending again could send it twice.
+        var mayHaveArrived = false
     }
 
     private static let bundleID = "com.t3tools.t3code"
     private static let projectsKey = "explainGhostProjects"
-    private static let lastProjectKey = "explainGhostProject"
     /// The probe runs its own copy of the tool.
     nonisolated(unsafe) static var command = [FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".t3/bin/t3").path]
@@ -28,32 +30,65 @@ enum ExplainGhost {
         return (try? JSONDecoder().decode([Project].self, from: data)) ?? []
     }
 
-    /// Where a new chat lands unless he picks another: the project of the
-    /// chat open in Ghost, else the one last used.
-    static func defaultProject(among projects: [Project] = knownProjects) -> Project? {
-        ExplainSupport.chatProject(among: projects, windowTitles: windowTitles(),
-                                   lastUsed: UserDefaults.standard.string(forKey: lastProjectKey))
-    }
-
     /// At the start of a take, in the background. Never opens Ghost.
     static func refreshProjects() {
         Task.detached(priority: .utility) { _ = try? await loadProjects() }
     }
 
-    /// Starts the chat; `project` nil means `defaultProject`. `progress` gets
-    /// a word for the bar. Opens Ghost, behind the other apps, if it is closed.
-    static func send(file: URL, title: String, to project: Project?,
+    /// The chats being worked on, asked for while the take is being saved so
+    /// the send doesn't wait for it. Empty when Ghost is closed or too old.
+    static func openChats() -> Task<[ExplainSupport.OpenChat], Never> {
+        Task.detached(priority: .userInitiated) {
+            guard let output = try? await run(["thread", "active", "--json"], timeout: 10),
+                  let line = output.split(separator: "\n").last else { return [] }
+            return (try? JSONDecoder().decode([ExplainSupport.OpenChat].self, from: Data(line.utf8))) ?? []
+        }
+    }
+
+    /// Sends the recording. `project` set (he picked it): a new chat there.
+    /// Nil: into the open chat that is already on it, else a new chat in the
+    /// project it is about, else (`ExplainSorter` isn't sure) in "No project",
+    /// so it never disturbs a chat or starts in a wrong folder on a guess.
+    /// `title` is the new chat's name if Claude gives none. `progress` gets a
+    /// word for the bar. Opens Ghost, behind the other
+    /// apps, if it is closed.
+    static func send(file: URL, markdown: String, title: String, to project: Project?,
+                     chats: Task<[ExplainSupport.OpenChat], Never>? = nil,
                      progress: @escaping @MainActor (String) -> Void) async throws {
         await progress("Sending")
+        // Sorted while Ghost answers, among the projects it had when the take began.
+        let known = knownProjects
+        async let early = known.isEmpty
+            ? nil : ExplainSorter.sort(markdown, projects: known, chats: await chats?.value ?? [])
         let projects = try await projectsOpeningGhost(progress: progress)
         await progress("Sending")
-        guard let target = project.flatMap({ wanted in projects.first { $0.id == wanted.id } })
-            ?? defaultProject(among: projects) else {
+        var answer = await early
+        if answer == nil {
+            answer = await ExplainSorter.sort(markdown, projects: projects, chats: await chats?.value ?? [])
+        }
+        // What he picked himself wins; the answer then only names the chat.
+        let destination = project.map { .project($0) } ?? answer?.destination
+        var wanted: String?
+        switch destination {
+        case .chat(let chat):
+            do {
+                _ = try await run(["thread", "send", "--json", "--attach=\(file.path)", chat.threadId,
+                                   "I recorded this for what you're working on in this chat. Read it and take it in."],
+                                  timeout: 60)
+                return
+            } catch let failure as Failure where !failure.mayHaveArrived {
+                // Archived meanwhile, say: a new chat next to it.
+                wanted = chat.projectId
+            }
+        case .project(let project): wanted = project.id
+        case nil: break
+        }
+        guard let target = projects.first(where: { $0.id == wanted })
+            ?? projects.first(where: \.isNoProject) ?? projects.first else {
             throw Failure(errorDescription: "Ghost has no projects.")
         }
-        _ = try await run(["thread", "start", "--json", "--title=\(title)", "--attach=\(file.path)", target.id, ""],
+        _ = try await run(["thread", "start", "--json", "--title=\(answer?.title ?? title)", "--attach=\(file.path)", target.id, ""],
                           timeout: 60)
-        UserDefaults.standard.set(target.id, forKey: lastProjectKey)
     }
 
     private static func projectsOpeningGhost(progress: @escaping @MainActor (String) -> Void) async throws -> [Project] {
@@ -83,34 +118,23 @@ enum ExplainGhost {
             throw Failure(errorDescription: "Ghost’s list of projects couldn’t be read.")
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(projects), forKey: projectsKey)
-        if let current = defaultProject(among: projects) {
-            UserDefaults.standard.set(current.id, forKey: lastProjectKey)
-        }
         return projects
     }
 
-    /// Titles of Ghost's windows, also when it is behind or hidden:
-    /// "Channel Launch / Shorts timeline composer".
-    private static func windowTitles() -> [String] {
-        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
-        guard !pids.isEmpty, let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
-                                                                     kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return windows.compactMap { window in
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid) else { return nil }
-            return window[kCGWindowName as String] as? String
-        }
+    private static func run(_ arguments: [String], timeout: TimeInterval) async throws -> String {
+        try await runTool(command + arguments, timeout: timeout)
     }
 
-    private static func run(_ arguments: [String], timeout: TimeInterval) async throws -> String {
-        let command = Self.command
-        return try await withCheckedThrowingContinuation { continuation in
+    /// Runs a command line tool off the main thread and gives what it printed.
+    static func runTool(_ words: [String], input: String? = nil, timeout: TimeInterval) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try runBlocking(command + arguments, timeout: timeout) })
+                continuation.resume(with: Result { try runBlocking(words, input: input, timeout: timeout) })
             }
         }
     }
 
-    private static func runBlocking(_ words: [String], timeout: TimeInterval) throws -> String {
+    private static func runBlocking(_ words: [String], input: String?, timeout: TimeInterval) throws -> String {
         guard FileManager.default.isExecutableFile(atPath: words[0]) else {
             throw Failure(errorDescription: "Ghost’s command line tool is missing. Open Ghost once, then try again.")
         }
@@ -125,7 +149,18 @@ enum ExplainGhost {
         process.executableURL = URL(fileURLWithPath: words[0])
         process.arguments = Array(words.dropFirst())
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-        process.standardInput = FileHandle.nullDevice
+        if let input {
+            let file = folder.appendingPathComponent("in")
+            try Data(input.utf8).write(to: file)
+            process.standardInput = try FileHandle(forReadingFrom: file)
+            process.currentDirectoryURL = folder
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
+        // An agent that restarted Vorssaint leaves its own session's settings here.
+        process.environment = ProcessInfo.processInfo.environment.filter {
+            !$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC_")
+        }
         process.standardOutput = try FileHandle(forWritingTo: out)
         process.standardError = try FileHandle(forWritingTo: err)
         let ended = DispatchSemaphore(value: 0)
@@ -133,7 +168,7 @@ enum ExplainGhost {
         try process.run()
         guard ended.wait(timeout: .now() + timeout) == .success else {
             process.terminate()
-            throw Failure(errorDescription: "Ghost didn’t answer in time.")
+            throw Failure(errorDescription: "Ghost didn’t answer in time.", mayHaveArrived: true)
         }
         guard process.terminationStatus == 0 else {
             let message = ((try? String(contentsOf: err, encoding: .utf8)) ?? "")

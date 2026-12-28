@@ -34,26 +34,121 @@ enum ExplainSupport {
     struct ChatProject: Codable, Equatable {
         var id: String
         var title: String
+        /// The project's folder; missing in lists saved before 2026-12-28.
+        var workspaceRoot: String?
+
+        /// Ghost's own place for chats without a project.
+        var isNoProject: Bool { title == "No project" || workspaceRoot?.hasSuffix("/.t3/scratch") == true }
     }
 
-    /// The project whose chat is open in Ghost ("Channel Launch / Shorts
-    /// timeline composer" in its window title), else the last one used,
-    /// else the first.
-    static func chatProject(among projects: [ChatProject], windowTitles: [String],
-                            lastUsed: String?) -> ChatProject? {
-        // Longest name first, so "Code / Old" wins over "Code".
-        let byLength = projects.sorted { $0.title.count > $1.title.count }
-        for title in windowTitles {
-            // The second form is Ghost's title for screen readers.
-            if let open = byLength.first(where: { title.hasPrefix("\($0.title) / ") || title.hasSuffix(" - \($0.title)") }) {
-                return open
-            }
+    /// A chat being worked on in Ghost (`t3 thread active --json`).
+    struct OpenChat: Codable, Equatable {
+        struct Message: Codable, Equatable {
+            var role: String
+            var text: String
         }
-        return projects.first { $0.id == lastUsed } ?? projects.first
+        var threadId: String
+        var projectId: String
+        var title: String
+        var status: String
+        /// It waits for his answer to a question; a recording isn't that.
+        var waitingForInput: Bool
+        var messages: [Message]
     }
 
-    /// Names the chat after the first thing said that is more than a word or
-    /// two, since the attached file's name says nothing.
+    enum Destination: Equatable {
+        case chat(OpenChat)
+        case project(ChatProject)
+    }
+
+    /// Asks a model where a recording belongs: in an open chat that is
+    /// already on it, else in which project, and what a new chat about it is
+    /// called. `about` describes a project: what is in its folder and what was
+    /// worked on lately.
+    static func routingPrompt(markdown: String, projects: [(project: ChatProject, about: String)],
+                              chats: [OpenChat], titleRules: String) -> String {
+        let recording = markdown.split(separator: "\n").filter { !$0.hasPrefix("![") }.joined(separator: "\n")
+        let chatTexts = chats.enumerated().map { index, chat in
+            let project = projects.first { $0.project.id == chat.projectId }?.project.title ?? "another project"
+            let state = chat.status == "completed" ? "finished its turn" : "working now"
+            // How it began, then where it is now.
+            let first = chat.messages.firstIndex { $0.role == "user" }
+            let rest = chat.messages.indices.filter { $0 != first }.suffix(7)
+            let lines = (first.map { [$0] } ?? []) + rest
+            return "## Chat \(index + 1), in \(project), \(state)\nTitle: \(chat.title)\n" + lines.map {
+                let message = chat.messages[$0]
+                let text = message.text.replacingOccurrences(of: "\n", with: " ").prefix(500)
+                return (message.role == "user" ? "He asked: " : "The agent: ") + text
+            }.joined(separator: "\n")
+        }
+        let answers = chats.indices.map { "Chat \($0 + 1)" } + projects.map(\.project.title) + ["Unsure"]
+        let chatRule = chats.isEmpty ? "" : """
+        First: is one of the open chats already on this? It is when the recording continues, corrects or adds to the \
+        very feature, video, page or document that chat is making, so its agent would have to change the same thing. \
+        Being about the same app or client is not enough, and neither is that the chat was on screen. A wrong message \
+        disturbs running work, so when in doubt it is not. If it is, answer with that chat.
+
+        Otherwise:\u{20}
+        """
+        return """
+        <projects>
+        \(projects.map { "## \($0.project.title)\n\($0.about)" }.joined(separator: "\n\n"))
+        </projects>
+
+        <open_chats>
+        \(chatTexts.joined(separator: "\n\n"))
+        </open_chats>
+
+        <recording>
+        \(recording.prefix(6000))
+        </recording>
+
+        \(chatRule)Which project does the work he asks for belong in? Judge by what has to be changed, mostly from his \
+        words. Speech-to-text garbles names (Ghost, Vorssaint, Explain, Intent, Timeline). Apps, windows and pages in \
+        front are only hints: he often has an unrelated page or chat open. A bug or a change to how an app, extension \
+        or website of his looks or works belongs with its code, also when he points at it inside another project's \
+        content. So does a complaint about how something on an ordinary website behaves: he has his own browser \
+        extensions that change those sites. Work on the content itself (a video or its edit, a script, what a board \
+        says or shows, a thumbnail, a client) belongs with that content. If his words don't say what to work on, use \
+        the chat or page he is looking at. Answer Unsure only when neither tells you.
+
+        Answer in two lines and nothing else.
+        Line 1, exactly one of: \(answers.joined(separator: " | ")). A folder is not a project: answer with the \
+        project it is in.
+        Line 2, always: a title for a chat about this recording, in the language he speaks, without emoji or quotes. \
+        Name what the work is about, with garbled names corrected, never his first words. \(titleRules)
+        """
+    }
+
+    /// The chat or project the model named, nil when it wasn't sure or said
+    /// something else.
+    static func destination(answer: String, projects: [ChatProject], chats: [OpenChat]) -> Destination? {
+        let line = answer.split(separator: "\n").first.map(String.init) ?? ""
+        let name = line.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.*\"“”")).lowercased()
+        if let project = projects.first(where: { $0.title.lowercased() == name }) { return .project(project) }
+        guard name.hasPrefix("chat "), let number = Int(name.dropFirst(5)), chats.indices.contains(number - 1) else {
+            return nil
+        }
+        return .chat(chats[number - 1])
+    }
+
+    /// The title on the answer's second line, nil if there is none.
+    static func title(answer: String) -> String? {
+        let lines = answer.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard lines.count == 2 else { return nil }
+        var title = lines[1]
+        if title.lowercased().hasPrefix("title:") { title = String(title.dropFirst(6)) }
+        title = title.trimmingCharacters(in: CharacterSet(charactersIn: " .*#\"“”"))
+        return title.isEmpty || title.count > 80 ? nil : title
+    }
+
+    /// A line such as "[0:03] Make it blue".
+    static func hasSpeech(_ markdown: String) -> Bool {
+        markdown.split(separator: "\n").contains { $0.range(of: #"^\[[0-9:]+\] \S"#, options: .regularExpression) != nil }
+    }
+
+    /// Without a title from Claude: the first thing said that is more than a
+    /// word or two, since the attached file's name says nothing.
     static func chatTitle(markdown: String, fallback: String) -> String {
         for line in markdown.split(separator: "\n") {
             guard line.hasPrefix("["), let close = line.firstIndex(of: "]"),

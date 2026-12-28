@@ -19,7 +19,9 @@ final class ExplainRecorder {
     static let shared = ExplainRecorder()
 
     enum State { case idle, starting, recording, processing }
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        didSet { ExplainTakeGuard.set(state != .idle) }
+    }
 
     /// Off only in the headless probe, which must never paste into Marcus's apps.
     var pastesIntoTextBox = true
@@ -95,11 +97,24 @@ final class ExplainRecorder {
     init() {
         Self.isMade = true
         toolbar.onAction = { [weak self] action in self?.handle(action) }
-        toolbar.chatProjects = { (ExplainGhost.knownProjects, ExplainGhost.defaultProject()) }
+        toolbar.chatProjects = { (ExplainGhost.knownProjects, nil) }
     }
 
     /// At launch: recovers unfinished takes, if there are any.
     static func recoverAtLaunch() {
+        // A developer copy started beside the installed app would take over
+        // the recording that one is making.
+        guard Bundle.main.bundleIdentifier?.hasSuffix(".dev") != true else { return }
+        if let path = UserDefaults.standard.string(forKey: sendingKey) {
+            UserDefaults.standard.removeObject(forKey: sendingKey)
+            let file = URL(fileURLWithPath: path)
+            if FileManager.default.fileExists(atPath: path) {
+                NSLog("Vorssaint Explain: a send was cut off: %@", path)
+                Notifier.post(title: "Check that your recording reached Ghost",
+                              body: "Vorssaint stopped while sending it. It’s saved in Pictures › Explain › "
+                                  + "\(file.deletingLastPathComponent().lastPathComponent).")
+            }
+        }
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Pictures/Explain", isDirectory: true)
         guard FileManager.default.fileExists(atPath: ExplainJournal.unfinishedRoot(in: root).path) else { return }
@@ -482,12 +497,14 @@ final class ExplainRecorder {
         sounds.play(.end)
     }
 
-    /// `newChat` set: the recording starts a new chat in Ghost instead of
-    /// being pasted (inner nil: the project open there).
+    /// `newChat` set: the recording goes to a chat in Ghost instead of
+    /// being pasted (inner nil: where it belongs).
     private func stop(sendingTo newChat: ExplainGhost.Project?? = nil) {
         guard state == .recording, let work = workFolder else { return }
         state = .processing
         toolbar.model.isSaving = true
+        // Not when he picked the project himself.
+        let chats = newChat.map { $0 == nil } == true ? ExplainGhost.openChats() : nil
         if let takeID { ExplainBridge.post(ExplainBridge.stopped, ["take": takeID]) }
         let ended = endCapture()
         let (frames, noted, voice, duration, feed) = (ended.frames, ended.noted, ended.voice, ended.duration, ended.feed)
@@ -514,7 +531,7 @@ final class ExplainRecorder {
             }
             if let newChat {
                 self.announceEnd("saved", file: markdown.file)
-                await self.sendToGhost(markdown, project: newChat)
+                await self.sendToGhost(markdown, project: newChat, chats: chats)
             } else {
                 self.deliver(file: markdown.file)
                 self.closeBar()
@@ -722,13 +739,21 @@ final class ExplainRecorder {
 
     // MARK: - Deliver
 
-    /// Starts a new Ghost chat with the saved recording. If that fails the
+    /// The saved recording being sent; still set at launch if the app went
+    /// down before it knew how that ended.
+    private static let sendingKey = "explainSendingFile"
+
+    /// Sends the saved recording to Ghost. If that fails the
     /// file is copied, as after a normal stop, so it can be pasted by hand.
-    private func sendToGhost(_ recording: (text: String, file: URL), project: ExplainGhost.Project?) async {
+    private func sendToGhost(_ recording: (text: String, file: URL), project: ExplainGhost.Project?,
+                             chats: Task<[ExplainSupport.OpenChat], Never>?) async {
+        UserDefaults.standard.set(recording.file.path, forKey: Self.sendingKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.sendingKey) }
         let title = ExplainSupport.chatTitle(
             markdown: recording.text, fallback: recording.file.deletingPathExtension().lastPathComponent)
         do {
-            try await ExplainGhost.send(file: recording.file, title: title, to: project) { [weak self] word in
+            try await ExplainGhost.send(file: recording.file, markdown: recording.text, title: title, to: project,
+                                        chats: chats) { [weak self] word in
                 self?.toolbar.model.savingLabel = word
             }
             closeBar()

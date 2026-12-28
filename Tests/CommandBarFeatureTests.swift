@@ -3412,6 +3412,7 @@ enum CommandBarInputSourceContract {
 /// The delegate's real termination callback runs in real default and modal
 /// run-loop modes, with inert replies and input sources. No app quits or layout changes.
 enum CommandBarTerminationContract {
+    enum ExplainTakeGuard { static var refusesQuit = false }
     final class Application {
         enum TerminateReply { case terminateNow, terminateLater, terminateCancel }
         var replies: [Bool] = []
@@ -3554,6 +3555,11 @@ enum CommandBarTerminationContract {
                      "termination without a borrowed layout does not create an asynchronous reply")
         suite.expect(Bar.instance == nil && CommandBarInputSourceContract.Island.instance == nil,
                      "idle quit leaves an unavailable bar and island unloaded")
+        ExplainTakeGuard.refusesQuit = true
+        Finder.closing = false
+        suite.expect(idle.applicationShouldTerminate(idleApp) == .terminateCancel && !Finder.closing,
+                     "a scripted quit during an Explain recording is turned down before anything closes")
+        ExplainTakeGuard.refusesQuit = false
         let (host, app) = reset(borrowed: true)
         suite.expect(host.applicationShouldTerminate(app) == .terminateLater
                      && CommandBarInputSourceContract.Sources.selected.isEmpty && app.replies.isEmpty,

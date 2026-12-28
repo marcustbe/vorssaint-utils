@@ -23,20 +23,50 @@ enum ExplainTests {
         suite.expect(silent(10) == 2_400 && silent(.infinity) == 2_400, "a buffer inside the start tick is silent")
 
         let code = ExplainSupport.ChatProject(id: "1", title: "Code")
-        let old = ExplainSupport.ChatProject(id: "2", title: "Code / Old")
         let launch = ExplainSupport.ChatProject(id: "3", title: "Channel Launch")
-        let all = [code, old, launch]
-        func pick(_ titles: [String], _ last: String? = nil) -> String? {
-            ExplainSupport.chatProject(among: all, windowTitles: titles, lastUsed: last)?.id
+        let none = ExplainSupport.ChatProject(id: "4", title: "Loose chats", workspaceRoot: "/Users/x/.t3/scratch")
+        let chat = ExplainSupport.OpenChat(
+            threadId: "t1", projectId: "1", title: "By the way", status: "running", waitingForInput: false,
+            messages: [.init(role: "assistant", text: "older"), .init(role: "user", text: "Make the pill\nsmaller")]
+                + (1...8).map { .init(role: "assistant", text: "step \($0)") })
+        func routed(_ answer: String) -> ExplainSupport.Destination? {
+            ExplainSupport.destination(answer: answer, projects: [code, launch], chats: [chat])
         }
-        suite.expect(pick(["", "Ghost (Beta)", "Channel Launch / Shorts timeline composer"], "1") == "3",
-                     "a new chat lands in the project open in Ghost")
-        suite.expect(pick(["Code / Old / Fix"]) == "2", "the longest project name wins")
-        suite.expect(pick(["Working: Fix it - Code"], "3") == "1", "Ghost's screen reader title is read too")
-        suite.expect(pick(["Ghost"], "3") == "3", "without an open chat the last used project is taken")
-        suite.expect(pick([], "gone") == "1", "a project that is gone falls back to the first")
-        suite.expect(ExplainSupport.chatProject(among: [], windowTitles: ["Code / x"], lastUsed: "1") == nil,
-                     "no projects, no guess")
+        suite.expect(routed("Channel Launch\n") == .project(launch) && routed("**code**.") == .project(code),
+                     "the named project is taken")
+        suite.expect(routed("Chat 1\nExplain pill") == .chat(chat), "the numbered chat is taken")
+        suite.expect(ExplainSupport.title(answer: "Code\n\nTitle: “Explain Timeline link”\n") == "Explain Timeline link"
+                     && ExplainSupport.title(answer: "Unsure\nPill width") == "Pill width",
+                     "the second line names a new chat, also when its place isn't clear")
+        suite.expect(ExplainSupport.title(answer: "Code") == nil && ExplainSupport.title(answer: "") == nil
+                     && ExplainSupport.title(answer: "a\nb\nc") == nil
+                     && ExplainSupport.title(answer: "Code\n" + String(repeating: "x", count: 90)) == nil,
+                     "an answer without a clear title gives none")
+        suite.expect(routed("Unsure") == nil && routed("Vorssaint") == nil && routed("") == nil
+                     && routed("Chat 2") == nil && routed("Chat 0") == nil && routed("Chat") == nil,
+                     "anything else is not a guess")
+        suite.expect(none.isNoProject && !code.isNoProject, "Ghost's place for loose chats is known by its folder")
+        let recording = "In: Ghost — “Channel Launch / Shorts”\n\n[0:00] Fix the pill.\n![0:00](/a b/01.jpg)"
+        let prompt = ExplainSupport.routingPrompt(
+            markdown: recording, projects: [(code, "Folders: Vorssaint"), (launch, "")], chats: [chat],
+            titleRules: "Four words at most.")
+        suite.expect(prompt.contains("## Code\nFolders: Vorssaint") && prompt.contains("[0:00] Fix the pill.")
+                     && prompt.contains("In: Ghost") && !prompt.contains("01.jpg")
+                     && prompt.contains("Four words at most."),
+                     "sorting reads the words, places and projects, not the frames")
+        suite.expect(prompt.contains("## Chat 1, in Code, working now\nTitle: By the way\nHe asked: Make the pill smaller\n"
+                                     + "The agent: step 2") && prompt.contains("step 8") && !prompt.contains("step 1\n")
+                     && prompt.contains("Chat 1 | Code | Channel Launch | Unsure"),
+                     "an open chat shows how it began and its latest messages")
+        suite.expect(!ExplainSupport.routingPrompt(markdown: recording, projects: [(code, "")], chats: [], titleRules: "")
+                        .contains("open chats already"), "without open chats only the project is asked for")
+
+        suite.expect(ExplainSupport.hasSpeech(recording)
+                     && !ExplainSupport.hasSpeech("(No speech was heard.)\n\n![0:00](/a b/01.jpg)\nIn: Ghost"),
+                     "a silent recording is told apart, so it never goes into a running chat")
+        let saved = Data(#"[{"id":"1","title":"Code"}]"#.utf8)
+        suite.expect((try? JSONDecoder().decode([ExplainSupport.ChatProject].self, from: saved)) == [code],
+                     "a project list saved before folders were kept still opens")
 
         let text = "Screen recording\n\nIn: Ghost\n\n[0:00] Okay, so.\n![0:00](/a b/01.jpg)\n\n"
             + "[0:03] The bar at the bottom should have a much smaller shadow than it has now."

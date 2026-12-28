@@ -20,6 +20,7 @@ stopped=()
 signed=()
 stop_process() { stopped+=("$1"); }
 sign_installed_bundle() { signed+=("$1"); }
+wait_for_explain_take() { return 0; }
 
 for DEV in 1 0; do
     stopped=()
@@ -50,4 +51,29 @@ for DEV in 1 0; do
         [[ "$(cat "$install_test_dir/Applications/Vorssaint (Developer).app/content")" == original ]]
     fi
 done
+
+# A running Explain recording keeps the installed app where it is. The real
+# check runs against a throwaway home, with a file held open like the app does.
+source <(sed -n '/^explain_take_is_running() {$/,/^}$/p; /^wait_for_explain_take() {$/,/^}$/p' build.sh)
+HOME="$install_test_dir/home"
+APP_BUNDLE_ID=com.vorssaint.utils
+EXPLAIN_WAIT_MINUTES=0
+take="$HOME/Library/Application Support/$APP_BUNDLE_ID/explain-take-running"
+crashed="$HOME/Pictures/Explain/.unfinished/crashed"
+mkdir -p "${take:h}" "$crashed"
+print left > "$take"
+print left > "$crashed/progress.json"
+! explain_take_is_running
+print original > "$install_test_dir/Applications/$APP_NAME.app/content"
+stopped=()
+for held in "$take" "$crashed/progress.json"; do
+    exec 9<"$held"
+    explain_take_is_running
+    ( source "$install_test_dir/install.zsh" ) >/dev/null 2>&1 && exit 1
+    [[ "$(cat "$install_test_dir/Applications/$APP_NAME.app/content")" == original ]]
+    exec 9<&-
+done
+! explain_take_is_running
+source "$install_test_dir/install.zsh" >/dev/null
+[[ "$(cat "$install_test_dir/Applications/$APP_NAME.app/content")" == new ]]
 print 'DEVELOPER INSTALL ISOLATION TESTS OK'
