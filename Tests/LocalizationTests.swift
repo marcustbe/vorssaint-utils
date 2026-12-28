@@ -29,7 +29,7 @@ enum LocalizationTests {
         if name.hasSuffix("/nl") {
             // These tools of this fork are written in English only.
             let englishOnly = ["altTab", "appRing", "emojiPicker", "trackpadToggle", "audioDownload",
-                               "trackpadFlip", "sideButtonScroll", "teleprompter", "terminal"]
+                               "trackpadFlip", "sideButtonScroll", "rightButtonLeftClick", "teleprompter", "terminal"]
             suite.expect(values != base || englishOnly.contains(String(name.dropLast(3))),
                          "\(name): Dutch has its own translated catalog")
             for (field, text) in values {

@@ -45,6 +45,10 @@ struct MouseSettings: View {
     @AppStorage(DefaultsKey.mouseButtonShortcutsEnabled) private var mouseButtonShortcutsEnabled = false
     @AppStorage(DefaultsKey.mouseSpacesGestureEnabled) private var spacesEnabled = false
     @AppStorage(DefaultsKey.sideButtonScrollEnabled) private var sideButtonScrollEnabled = true
+    @AppStorage(DefaultsKey.rightButtonLeftClickEnabled) private var rightButtonLeftClickEnabled = true
+    @State private var rightButtonExceptions: [String] = Defaults.sanitizedBundleIdentifierList(
+        UserDefaults.standard.stringArray(forKey: DefaultsKey.rightButtonLeftClickExceptions)
+            ?? RightButtonLeftClickSupport.defaultExcludedBundleIDs)
     @AppStorage(DefaultsKey.middleClickEnabled) private var middleClickEnabled = false
     @AppStorage(DefaultsKey.middleClickTapFingers) private var middleClickTapFingers = 0
     @AppStorage(DefaultsKey.mouseClickDebounceEnabled) private var mouseClickDebounceEnabled = false
@@ -95,6 +99,10 @@ struct MouseSettings: View {
                     sideButtonScrollCard
                         .settingsSectionAnchor(.sideButtonScroll, cornerRadius: 16)
                 }
+                if AppFeature.rightButtonLeftClick.isAvailable {
+                    rightButtonLeftClickCard
+                        .settingsSectionAnchor(.rightButtonLeftClick, cornerRadius: 16)
+                }
                 if AppFeature.scrollSpeed.isAvailable {
                     scrollSpeedCard
                         .settingsSectionAnchor(.scrollSpeed, cornerRadius: 16)
@@ -138,7 +146,7 @@ struct MouseSettings: View {
 
     /// The mouse features on this page, in page order, for the legend.
     private var legendFeatures: [AppFeature] {
-        [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .sideButtonScroll, .mouseAcceleration,
+        [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .sideButtonScroll, .rightButtonLeftClick, .mouseAcceleration,
          .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce, .middleClick]
             .filter(\.isAvailable)
     }
@@ -154,6 +162,7 @@ struct MouseSettings: View {
         case .smoothScroll: return smoothScrollEnabled
         case .linearScroll: return linearScrollEnabled
         case .sideButtonScroll: return sideButtonScrollEnabled
+        case .rightButtonLeftClick: return rightButtonLeftClickEnabled
         case .scrollSpeed: return scrollSpeedEnabled
         case .mouseAcceleration: return mouseAccelerationDisabled
         case .mouseNavigation: return mouseNavigationEnabled
@@ -458,6 +467,49 @@ struct MouseSettings: View {
         }
     }
 
+    private var rightButtonLeftClickCard: some View {
+        let text = FeatureStrings.rightButtonLeftClick(l10n.language)
+        let excText = FeatureStrings.mouseExceptions(l10n.language)
+        return SettingsCard {
+            SettingsRow(symbol: AppFeature.rightButtonLeftClick.symbolName, title: text.title, caption: text.caption) {
+                Toggle(text.title, isOn: $rightButtonLeftClickEnabled)
+                    .labelsHidden()
+                    .onChange(of: rightButtonLeftClickEnabled) { _, enabled in
+                        RightButtonLeftClickService.shared.syncWithPreferences()
+                        if enabled { permissions.requestAccessibility() }
+                    }
+            }
+            if rightButtonLeftClickEnabled {
+                AppBundleList(title: excText.listTitle,
+                              caption: text.exceptionsCaption,
+                              addTitle: excText.addButton,
+                              removeLabel: excText.removeButton,
+                              bundleIDs: rightButtonExceptions,
+                              reachesEveryApp: true,
+                              acceptsExecutables: false,
+                              onAdd: { addRightButtonException($0) },
+                              onRemove: { removeRightButtonException($0) })
+                    .padding(.leading, settingsRowTextInset)
+            }
+        }
+    }
+
+    private func addRightButtonException(_ bundleID: String) {
+        let updated = Defaults.sanitizedBundleIdentifierList(rightButtonExceptions + [bundleID])
+        guard updated != rightButtonExceptions else { return }
+        rightButtonExceptions = updated
+        UserDefaults.standard.set(updated, forKey: DefaultsKey.rightButtonLeftClickExceptions)
+        RightButtonLeftClickService.shared.syncWithPreferences()
+    }
+
+    private func removeRightButtonException(_ bundleID: String) {
+        let updated = rightButtonExceptions.filter { $0 != bundleID }
+        guard updated != rightButtonExceptions else { return }
+        rightButtonExceptions = updated
+        UserDefaults.standard.set(updated, forKey: DefaultsKey.rightButtonLeftClickExceptions)
+        RightButtonLeftClickService.shared.syncWithPreferences()
+    }
+
     // MARK: - Modifier-held scroll speed
 
     private var scrollSpeedCard: some View {
@@ -666,6 +718,7 @@ struct MouseSettings: View {
             || (mouseClickDebounceEnabled && AppFeature.mouseClickDebounce.isAvailable)
             || (middleClickEnabled && AppFeature.middleClick.isAvailable)
             || (sideButtonScrollEnabled && AppFeature.sideButtonScroll.isAvailable)
+            || (rightButtonLeftClickEnabled && AppFeature.rightButtonLeftClick.isAvailable)
         return anyEngaged && !permissions.accessibility
     }
 

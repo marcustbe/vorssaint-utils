@@ -140,6 +140,7 @@ enum ReleaseChangeAliases {
         case .appRing: return ["app ring", "app switcher ring"]
         case .trackpadToggle: return ["trackpad toggle", "built-in trackpad"]
         case .sideButtonScroll: return ["side button scroll", "scroll with the side buttons"]
+        case .rightButtonLeftClick: return ["right button as left click", "right click left click", "logitech lift"]
         case .trackpadFlip: return ["trackpad flip", "flip trackpad", "magicflip"]
         case .audioDownload: return ["audio download", "download audio for transcription"]
         case .scratchpad: return ["scratchpad"]
@@ -193,7 +194,7 @@ enum ReleaseChangeAliases {
 
     private static let mousePage: [AppFeature] = [.scrollInverter, .scrollHorizontal, .focusFollowsMouse,
         .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
-        .mouseClickDebounce, .sideButtonScroll]
+        .mouseClickDebounce, .sideButtonScroll, .rightButtonLeftClick]
     private static let monitorMetrics: [AppFeature] = [.monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork,
         .monitorDisk, .monitorPower]
     private static let monitorPage: [AppFeature] = monitorMetrics + [.connectedDevices, .fanControl]

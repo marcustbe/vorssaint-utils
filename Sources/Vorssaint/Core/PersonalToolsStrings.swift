@@ -113,6 +113,18 @@ extension FeatureStrings {
 }
 
 /// English only in this fork, like the tools above.
+struct RightButtonLeftClickStrings {
+    let title = "Right button as left click"
+    let caption = "On the Logitech Lift, right button left-clicks and wheel click right-clicks."
+    let panelCaption = "Logitech Lift: right button left-clicks, wheel click right-clicks."
+    let exceptionsCaption = "Right button stays right click while any of these apps is in front. Wheel click still right-clicks."
+}
+
+extension FeatureStrings {
+    static func rightButtonLeftClick(_ language: AppLanguage) -> RightButtonLeftClickStrings { RightButtonLeftClickStrings() }
+}
+
+/// English only in this fork, like the tools above.
 struct FinderCopyPathStrings {
     let toggle = "Paste Finder copies as paths in other apps"
     let caption = "After ⌘C in Finder, pasting in Finder still pastes the files, and pasting in any other app gives their full paths as text, one per line."
@@ -129,6 +141,6 @@ enum CaptureStrings {
     static let shutterSound = "Play the shutter sound"
     static let explainLanguage = "Explain speech"
     static let explainPenKey = "Draw while holding"
-    static let explainPenToggleCaption = "\(ExplainPenKey.toggleShortcut) also turns the pen on and off while recording."
+    static let explainPenToggleCaption = "\(ExplainPenKey.toggleShortcut) toggles the pen and \(ExplainPenKey.pauseShortcut) pauses or resumes while recording."
     static let explainMutesSound = "Mute sound while Explain records"
 }

@@ -359,6 +359,7 @@ final class FeatureRuntime: ObservableObject {
         .trackpadToggle: { TrackpadToggleService.shared.syncWithPreferences() },
         .trackpadFlip: { TrackpadFlipService.shared.syncWithPreferences() },
         .sideButtonScroll: { SideButtonScrollService.shared.syncWithPreferences() },
+        .rightButtonLeftClick: { RightButtonLeftClickService.shared.syncWithPreferences() },
         .audioDownload: { AudioDownloadService.shared.syncWithPreferences() },
         .emojiPicker: { EmojiPickerService.shared.syncWithPreferences() },
         .teleprompter: { TeleprompterService.shared.syncWithPreferences() },

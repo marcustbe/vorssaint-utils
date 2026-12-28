@@ -415,6 +415,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/TrackpadToggle/TrackpadToggleSupport.swift
         Sources/Vorssaint/Services/TrackpadFlip/TrackpadFlipSupport.swift
         Sources/Vorssaint/Services/SideButtonScroll/SideButtonScrollSupport.swift
+        Sources/Vorssaint/Services/RightButtonLeftClick/RightButtonLeftClickSupport.swift
         Sources/Vorssaint/Services/AudioDownload/AudioDownloadSupport.swift
         Sources/Vorssaint/Core/MenuBarAppearanceStrings.swift
         Sources/Vorssaint/Core/AppAppearance.swift

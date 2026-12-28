@@ -666,6 +666,9 @@ enum DefaultsKey {
     static let trackpadFlipEnabled = "trackpadFlipEnabled"      // external Magic Trackpad turned 180° (MagicFlip)
     static let panelControlTrackpadFlip = "panelControlTrackpadFlip"
     static let sideButtonScrollEnabled = "sideButtonScrollEnabled" // ⌘ + Logitech side buttons scroll
+    static let rightButtonLeftClickEnabled = "rightButtonLeftClickEnabled" // Logitech Lift right -> left, wheel -> right
+    static let rightButtonLeftClickExceptions = "rightButtonLeftClickExceptions"
+    static let panelControlRightButtonLeftClick = "panelControlRightButtonLeftClick"
     static let audioDownloadShortcutEnabled = "audioDownloadShortcutEnabled"
     static let audioDownloadShortcut = "audioDownloadShortcut"
     static let audioDownloadFolder = "audioDownloadFolder"     // path, "" = ~/Movies/Transcribe
@@ -2018,6 +2021,9 @@ enum Defaults {
         DefaultsKey.trackpadFlipEnabled: true,
         DefaultsKey.panelControlTrackpadFlip: true,
         DefaultsKey.sideButtonScrollEnabled: true,
+        DefaultsKey.rightButtonLeftClickEnabled: true,
+        DefaultsKey.rightButtonLeftClickExceptions: RightButtonLeftClickSupport.defaultExcludedBundleIDs,
+        DefaultsKey.panelControlRightButtonLeftClick: true,
         DefaultsKey.audioDownloadShortcutEnabled: true,
         DefaultsKey.audioDownloadShortcut: GlobalShortcut.audioDownloadDefault.storageValue,
         DefaultsKey.audioDownloadFolder: "",

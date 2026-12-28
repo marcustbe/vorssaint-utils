@@ -229,11 +229,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     .dockPreview, .finderCutPaste, .finderRename, .autoQuit, .dockClick,
                     .middleClick, .windowMaximizer, .keyboardDebounce, .windowLayout,
                     .textSnippets, .brightness, .radialMenu, .mouseButtonShortcuts,
-                    .mouseClickDebounce, .sideButtonScroll, .superKey, .quitWindowProtection, .mixer, .musicBlock, .notch,
+                    .mouseClickDebounce, .sideButtonScroll, .rightButtonLeftClick, .superKey, .quitWindowProtection, .mixer, .musicBlock, .notch,
                 ]
                 // Cleaning Mode owns these taps until it releases the lock.
                 if AppFeature.cleaningMode.isAvailable && CleaningModeManager.shared.isActive {
-                    features.removeAll { [.keyboardDebounce, .mouseClickDebounce, .middleClick,
+                    features.removeAll { [.keyboardDebounce, .mouseClickDebounce, .rightButtonLeftClick, .middleClick,
                                           .mouseNavigation, .mouseButtonShortcuts, .radialMenu].contains($0) }
                 }
                 FeatureRuntime.shared.sync(features)
@@ -434,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         MiddleClickService.shared.suspend()
         TrackpadFlipService.shared.suspend()
         SideButtonScrollService.shared.suspend()
+        RightButtonLeftClickService.shared.suspend()
         ScrollInverter.shared.suspend()
         SmoothScrollService.shared.suspend()
         if AppFeature.mouseAcceleration.isAvailable

@@ -1148,7 +1148,7 @@ struct UtilitiesSection: View {
 private enum ControlPanelItem: String, PanelOrderItem, Identifiable {
     case mouseScroll, smoothScroll, linearScroll, focusFollowsMouse, mouseAcceleration, mouseNavigation, switcher, cutPaste, autoQuit, shelf, windowMaximize, dockPreview, keyDebounce,
          dockClick, dockClickHide, dockClickCycle, middleClick, textSnippets, radialMenu, mouseButtonShortcuts, superKey,
-         mouseClickDebounce, notch, spacesOrder, trackpadFlip
+         mouseClickDebounce, notch, spacesOrder, trackpadFlip, rightButtonLeftClick
 
     var id: String { rawValue }
 
@@ -1179,6 +1179,7 @@ private enum ControlPanelItem: String, PanelOrderItem, Identifiable {
         case .superKey: return .superKey
         case .mouseClickDebounce: return .mouseClickDebounce
         case .trackpadFlip: return .trackpadFlip
+        case .rightButtonLeftClick: return .rightButtonLeftClick
         }
     }
 }
@@ -1196,7 +1197,7 @@ private enum ControlCategory: String, CaseIterable, Identifiable {
              .spacesOrder:
             return .windows
         case .mouseScroll, .smoothScroll, .linearScroll, .focusFollowsMouse, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick, .keyDebounce,
-             .textSnippets, .radialMenu, .superKey, .mouseClickDebounce, .trackpadFlip:
+             .textSnippets, .radialMenu, .superKey, .mouseClickDebounce, .trackpadFlip, .rightButtonLeftClick:
             return .inputDevices
         case .cutPaste, .shelf:
             return .files
@@ -1220,6 +1221,8 @@ struct QuickControlsSection: View {
     @ObservedObject private var trackpadFlip = TrackpadFlipService.shared
     @AppStorage(DefaultsKey.trackpadFlipEnabled) private var trackpadFlipEnabled = true
     @AppStorage(DefaultsKey.panelControlTrackpadFlip) private var showTrackpadFlip = true
+    @AppStorage(DefaultsKey.rightButtonLeftClickEnabled) private var rightButtonLeftClickEnabled = true
+    @AppStorage(DefaultsKey.panelControlRightButtonLeftClick) private var showRightButtonLeftClick = true
     @AppStorage(DefaultsKey.scrollInverterEnabled) private var invertVertical = false
     @AppStorage(DefaultsKey.scrollInverterHorizontalEnabled) private var invertHorizontal = false
     @AppStorage(DefaultsKey.focusFollowsMouseEnabled) private var focusFollowsMouseEnabled = false
@@ -1465,6 +1468,7 @@ struct QuickControlsSection: View {
         case .superKey: return showSuperKey
         case .mouseClickDebounce: return showMouseClickDebounce
         case .trackpadFlip: return showTrackpadFlip
+        case .rightButtonLeftClick: return showRightButtonLeftClick
         }
     }
 
@@ -1740,6 +1744,23 @@ struct QuickControlsSection: View {
                 .onChange(of: trackpadFlipEnabled) { _, _ in
                     TrackpadFlipService.shared.syncWithPreferences()
                 }
+        case .rightButtonLeftClick:
+            let remapText = FeatureStrings.rightButtonLeftClick(l10n.language)
+            PanelToggleRow(title: remapText.title,
+                           caption: caption(remapText.panelCaption,
+                                            needsAccessibility: rightButtonLeftClickEnabled),
+                           systemImage: AppFeature.rightButtonLeftClick.symbolName,
+                           isOn: $rightButtonLeftClickEnabled,
+                           isEditing: editing,
+                           showsDragHandle: true,
+                           visibility: $showRightButtonLeftClick,
+                           needsAttention: rightButtonLeftClickEnabled && !permissions.accessibility,
+                           permissionButtonTitle: l10n.s.permissionRequest,
+                           permissionAction: accessibilityPermissionAction(rightButtonLeftClickEnabled))
+                .onChange(of: rightButtonLeftClickEnabled) { _, enabled in
+                    RightButtonLeftClickService.shared.syncWithPreferences()
+                    requestAccessibilityIfNeeded(enabled)
+                }
         case .middleClick:
             PanelToggleRow(title: l10n.s.middleClickEnable,
                            caption: middleClickCaption,
@@ -1970,6 +1991,7 @@ struct QuickControlsSection: View {
         showSmoothScroll = true
         showMouseClickDebounce = true
         showTrackpadFlip = true
+        showRightButtonLeftClick = true
         windowsExpanded = false
         inputExpanded = false
         filesExpanded = false

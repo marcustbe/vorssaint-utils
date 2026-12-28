@@ -91,7 +91,7 @@ extension AppFeature {
     var energyProfile: FeatureEnergyProfile {
         switch self {
         case .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .windowMaximizer, .middleClick,
-             .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce,
+             .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce, .rightButtonLeftClick,
              .dockPreview, .dockClick, .shelf:
             return .mouse
         case .keyboardDebounce, .sideButtonScroll, .finderCutPaste, .finderRename, .quitWindowProtection, .musicBlock:

@@ -66,6 +66,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
     case trackpadToggle
     case trackpadFlip
     case sideButtonScroll
+    case rightButtonLeftClick
     case audioDownload
 
     var page: SettingsPage {
@@ -75,7 +76,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
             return .general
         case .keepAwake, .brightness, .extraBrightness, .bluetoothSleep: return .energy
         case .scrollDirection, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-             .middleClick, .mouseClickDebounce, .sideButtonScroll:
+             .middleClick, .mouseClickDebounce, .sideButtonScroll, .rightButtonLeftClick:
             return .mouse
         case .switcher: return .switcher
         case .dock, .dockClick, .spacesOrder: return .dock
@@ -449,6 +450,7 @@ extension AppFeature {
         case .trackpadToggle: return FeatureSettingsDestination(.quickTools, sectionAnchor: .trackpadToggle)
         case .trackpadFlip: return FeatureSettingsDestination(.quickTools, sectionAnchor: .trackpadFlip)
         case .sideButtonScroll: return FeatureSettingsDestination(.mouse, sectionAnchor: .sideButtonScroll)
+        case .rightButtonLeftClick: return FeatureSettingsDestination(.mouse, sectionAnchor: .rightButtonLeftClick)
         case .audioDownload: return FeatureSettingsDestination(.quickTools, sectionAnchor: .audioDownload)
         case .scratchpad:
             return FeatureSettingsDestination(.quickTools, sectionAnchor: .scratchpad)
@@ -479,7 +481,7 @@ enum FeatureVisibilitySupport {
         case .energy: return [.keepAwake, .brightness, .extraBrightness, .bluetoothSleep]
         case .monitor: return monitorFeatures
         case .mouse: return [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
-                             .middleClick, .mouseClickDebounce, .sideButtonScroll]
+                             .middleClick, .mouseClickDebounce, .sideButtonScroll, .rightButtonLeftClick]
         case .switcher: return [.switcher]
         case .dock: return [.dockPreview, .dockClick, .spacesOrder]
         case .windowLayout: return [.windowLayout, .windowMaximizer]

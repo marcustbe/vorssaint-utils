@@ -95,7 +95,7 @@ enum PanelSectionID: String, CaseIterable, Identifiable, Hashable {
         case .controls: return [.scrollInverter, .smoothScroll, .linearScroll, .focusFollowsMouse, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .switcher,
                                 .finderCutPaste, .autoQuit,
                                 .shelf, .windowMaximizer, .dockPreview, .keyboardDebounce, .dockClick, .spacesOrder,
-                                .middleClick, .textSnippets, .superKey, .radialMenu, .mouseClickDebounce, .notch, .trackpadFlip]
+                                .middleClick, .textSnippets, .superKey, .radialMenu, .mouseClickDebounce, .notch, .trackpadFlip, .rightButtonLeftClick]
         case .toggles: return [.quickToggles, .micMute, .quitApps]
         case .wallpaper: return [.wallpaper]
         }

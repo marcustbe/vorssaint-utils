@@ -1320,6 +1320,7 @@ extension AppFeature {
         case .trackpadToggle: return FeatureStrings.trackpadToggle(language).pageTitle
         case .trackpadFlip: return FeatureStrings.trackpadFlip(language).pageTitle
         case .sideButtonScroll: return FeatureStrings.sideButtonScroll(language).title
+        case .rightButtonLeftClick: return FeatureStrings.rightButtonLeftClick(language).title
         case .audioDownload: return FeatureStrings.audioDownload(language).pageTitle
         case .scratchpad: return FeatureStrings.scratchpad(language).pageTitle
         case .commandBar: return FeatureStrings.commandBar(language).pageTitle
@@ -1418,6 +1419,7 @@ extension AppFeature {
         case .trackpadToggle: return FeatureStrings.trackpadToggle(L10n.shared.language).hubDescription
         case .trackpadFlip: return FeatureStrings.trackpadFlip(L10n.shared.language).hubDescription
         case .sideButtonScroll: return FeatureStrings.sideButtonScroll(L10n.shared.language).caption
+        case .rightButtonLeftClick: return FeatureStrings.rightButtonLeftClick(L10n.shared.language).caption
         case .audioDownload: return FeatureStrings.audioDownload(L10n.shared.language).hubDescription
         case .scratchpad: return FeatureStrings.scratchpad(L10n.shared.language).hubDescription
         case .commandBar: return FeatureStrings.commandBar(L10n.shared.language).hubDescription

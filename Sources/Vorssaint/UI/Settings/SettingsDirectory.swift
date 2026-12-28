@@ -419,6 +419,8 @@ enum SettingsDirectory {
                                         (.linearScroll, [s.linearScrollName, s.linearScrollLinesLabel]),
                                         (.sideButtonScroll,
                                          [FeatureStrings.sideButtonScroll(language).title, "logitech"]),
+                                        (.rightButtonLeftClick,
+                                         [FeatureStrings.rightButtonLeftClick(language).title, "logitech", "lift", "right click", "left click"]),
                                         (.scrollSpeed, [s.scrollSpeedName, s.scrollSpeedMultiplierLabel]),
                                         (.mouseAcceleration, [s.mouseAccelerationName]),
                                         (.mouseNavigation, [s.mouseNavigationEnable, s.mouseNavigationSection]),

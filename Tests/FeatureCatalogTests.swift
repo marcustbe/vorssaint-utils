@@ -508,6 +508,87 @@ enum FeatureCatalogTests {
             }
             suite.expect(run(&pulses, from: 0.2, frames: 120) == 120, "repeats sent as full presses count once")
         }
+        do {
+            typealias Remap = RightButtonLeftClickSupport
+            suite.expect(Remap.isLogitechLift(vendorID: 1133, productID: 45105, usagePage: 1, usage: 2)
+                            && !Remap.isLogitechLift(vendorID: 1133, productID: 50503, usagePage: 1, usage: 2)
+                            && !Remap.isLogitechLift(vendorID: 1133, productID: 45105, usagePage: 1, usage: 6),
+                         "only the Logitech Lift pointing service matches")
+            suite.expect(Remap.input(for: .rightMouseDown, buttonNumber: 1)?.button == .right
+                            && Remap.input(for: .otherMouseDown, buttonNumber: 2)?.button == .wheel
+                            && Remap.input(for: .otherMouseDown, buttonNumber: 3) == nil
+                            && Remap.input(for: .leftMouseDown, buttonNumber: 0) == nil,
+                         "only right button and wheel click are mapped")
+            let excluded = Remap.normalizedBundleIDs(Remap.defaultExcludedBundleIDs)
+            suite.expect(Remap.isExcluded(frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded)
+                            && Remap.isExcluded(frontmostBundleID: "COM.FIGMA.DESKTOP", excludedNormalized: excluded)
+                            && !Remap.isExcluded(frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded),
+                         "Figma is excluded by default, case-insensitively")
+
+            var state = Remap.State()
+            let pt = CGPoint(x: 100, y: 200)
+            // Right click outside Figma -> left click + drag + up.
+            suite.expect(state.handle(button: .right, phase: .down, location: pt, uptime: 1.0,
+                                      doubleClickInterval: 0.5, incomingClickState: 1,
+                                      frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                                      isDraining: false) == .remap(to: .left, phase: .down, clickState: 1),
+                         "right button down remaps to left down outside excluded apps")
+            // Even if Figma becomes frontmost mid-press, Dragged and Up follow Down's custody.
+            suite.expect(state.handle(button: .right, phase: .dragged, location: CGPoint(x: 110, y: 200),
+                                      uptime: 1.05, doubleClickInterval: 0.5, incomingClickState: 0,
+                                      frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                      isDraining: false) == .remap(to: .left, phase: .dragged, clickState: nil)
+                            && state.handle(button: .right, phase: .up, location: CGPoint(x: 110, y: 200),
+                                            uptime: 1.1, doubleClickInterval: 0.5, incomingClickState: 1,
+                                            frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                            isDraining: false) == .remap(to: .left, phase: .up, clickState: 1)
+                            && !state.hasActiveRemaps,
+                         "drag and release follow the down decision even after app switch")
+            // Double-click with right button increments clickState even if incoming says 1.
+            suite.expect(state.handle(button: .right, phase: .down, location: CGPoint(x: 101, y: 201), uptime: 1.2,
+                                      doubleClickInterval: 0.5, incomingClickState: 1,
+                                      frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                                      isDraining: false) == .remap(to: .left, phase: .down, clickState: 2)
+                            && state.handle(button: .right, phase: .up, location: CGPoint(x: 101, y: 201), uptime: 1.25,
+                                            doubleClickInterval: 0.5, incomingClickState: 1,
+                                            frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                                            isDraining: false) == .remap(to: .left, phase: .up, clickState: 2),
+                         "rapid second right click becomes double left click")
+            // In Figma, right button passes through unchanged, while wheel click still right-clicks.
+            suite.expect(state.handle(button: .right, phase: .down, location: pt, uptime: 3.0,
+                                      doubleClickInterval: 0.5, incomingClickState: 1,
+                                      frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                      isDraining: false) == .passThrough
+                            && state.handle(button: .right, phase: .up, location: pt, uptime: 3.05,
+                                            doubleClickInterval: 0.5, incomingClickState: 1,
+                                            frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                            isDraining: false) == .passThrough,
+                         "right button stays right click in Figma")
+            suite.expect(state.handle(button: .wheel, phase: .down, location: pt, uptime: 3.2,
+                                      doubleClickInterval: 0.5, incomingClickState: 1,
+                                      frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                      isDraining: false) == .remap(to: .right, phase: .down, clickState: 1)
+                            && state.handle(button: .wheel, phase: .up, location: pt, uptime: 3.25,
+                                            doubleClickInterval: 0.5, incomingClickState: 1,
+                                            frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded,
+                                            isDraining: false) == .remap(to: .right, phase: .up, clickState: 1),
+                         "wheel click remaps to right click even in Figma")
+            // Draining ignores new downs but still closes an active press.
+            _ = state.handle(button: .right, phase: .down, location: pt, uptime: 5.0,
+                             doubleClickInterval: 0.5, incomingClickState: 1,
+                             frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                             isDraining: false)
+            suite.expect(state.handle(button: .wheel, phase: .down, location: pt, uptime: 5.05,
+                                      doubleClickInterval: 0.5, incomingClickState: 1,
+                                      frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                                      isDraining: true) == .passThrough
+                            && state.handle(button: .right, phase: .up, location: pt, uptime: 5.1,
+                                            doubleClickInterval: 0.5, incomingClickState: 1,
+                                            frontmostBundleID: "com.apple.Safari", excludedNormalized: excluded,
+                                            isDraining: true) == .remap(to: .left, phase: .up, clickState: 1)
+                            && !state.hasActiveRemaps,
+                         "draining closes held presses without taking new ones")
+        }
         suite.expect(TrackpadFlipSupport.isExternalTrackpad(builtIn: false, product: "", underTrackpadDriver: true),
                      "a Bluetooth Magic Trackpad without a product name is found")
         suite.expect(TrackpadFlipSupport.isExternalTrackpad(builtIn: false, product: "Magic Trackpad", underTrackpadDriver: false),
@@ -575,13 +656,13 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 91, "feature catalog has 91 features")
+        suite.expect(AppFeature.allCases.count == 92, "feature catalog has 92 features")
         suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
                "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
             "switcher", "altTab", "dockPreview", "dockClick", "windowMaximizer", "windowLayout", "autoQuit", "spacesOrder",
             "scrollInverter", "scrollHorizontal", "scrollZoom", "focusFollowsMouse", "smoothScroll", "linearScroll", "scrollSpeed", "mouseAcceleration", "mouseNavigation", "mouseButtonShortcuts", "middleClick",
-            "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey", "quitWindowProtection", "trackpadToggle", "trackpadFlip", "sideButtonScroll",
+            "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey", "quitWindowProtection", "trackpadToggle", "trackpadFlip", "sideButtonScroll", "rightButtonLeftClick",
             "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "finderNewFile", "shelf", "urlCleaner",
             "diskImageInstaller",
             "mixer", "soundOutputSwitcher", "audioPriority", "micMute", "musicBlock", "boothMic",

@@ -17,7 +17,7 @@ enum AppFeature: String, CaseIterable {
     case switcher, altTab, dockPreview, dockClick, windowMaximizer, windowLayout, autoQuit, spacesOrder
     // Mouse and keyboard
     case scrollInverter, scrollHorizontal, scrollZoom, focusFollowsMouse, smoothScroll, linearScroll, scrollSpeed, mouseAcceleration, mouseNavigation, mouseButtonShortcuts, middleClick,
-         mouseClickDebounce, keyboardDebounce, textSnippets, superKey, quitWindowProtection, trackpadToggle, trackpadFlip, sideButtonScroll
+         mouseClickDebounce, keyboardDebounce, textSnippets, superKey, quitWindowProtection, trackpadToggle, trackpadFlip, sideButtonScroll, rightButtonLeftClick
     // Clipboard and files
     case clipboardHistory, pastePlain, finderCutPaste, finderRename, finderNewFile, shelf, urlCleaner,
          diskImageInstaller
@@ -105,7 +105,7 @@ extension AppFeature {
             return .windowsDock
         case .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
              .keyboardDebounce, .textSnippets, .superKey, .quitWindowProtection, .mouseClickDebounce,
-             .trackpadToggle, .trackpadFlip, .sideButtonScroll:
+             .trackpadToggle, .trackpadFlip, .sideButtonScroll, .rightButtonLeftClick:
             return .mouseKeyboard
         case .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .finderNewFile, .shelf, .urlCleaner,
              .diskImageInstaller:
@@ -209,6 +209,7 @@ extension AppFeature {
         case .trackpadToggle: return "rectangle.and.hand.point.up.left"
         case .trackpadFlip: return "rectangle.landscape.rotate"
         case .sideButtonScroll: return "computermouse"
+        case .rightButtonLeftClick: return "computermouse.fill"
         case .audioDownload: return "waveform.badge.plus"
         case .scratchpad: return "note.text"
         case .emojiPicker: return "face.smiling"
@@ -294,6 +295,7 @@ extension AppFeature {
         case .trackpadToggle: return [DefaultsKey.trackpadToggleShortcutEnabled]
         case .trackpadFlip: return [DefaultsKey.trackpadFlipEnabled]
         case .sideButtonScroll: return [DefaultsKey.sideButtonScrollEnabled]
+        case .rightButtonLeftClick: return [DefaultsKey.rightButtonLeftClickEnabled]
         case .audioDownload: return [DefaultsKey.audioDownloadShortcutEnabled]
         case .clipboardHistory: return [DefaultsKey.clipboardHistoryEnabled]
         case .pastePlain: return [DefaultsKey.pastePlainEnabled]
@@ -377,7 +379,7 @@ extension AppFeature {
         case .mouseAcceleration, .spacesOrder:
             return []
         case .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseNavigation, .mouseButtonShortcuts, .middleClick,
-             .keyboardDebounce, .textSnippets, .superKey, .mouseClickDebounce, .sideButtonScroll,
+             .keyboardDebounce, .textSnippets, .superKey, .mouseClickDebounce, .sideButtonScroll, .rightButtonLeftClick,
              .dockClick, .windowMaximizer, .windowLayout,
              .autoQuit, .quitWindowProtection, .cleaningMode, .pastePlain, .radialMenu, .appRing,
              // The bar reads other apps' menus and windows and types at the
@@ -518,7 +520,7 @@ extension AppFeature {
             return true
         case .focusFollowsMouse, .scrollHorizontal, .scrollZoom, .linearScroll, .scrollSpeed, .diskImageInstaller, .audioPriority,
              .wallpaper, .killProcess, .portManager, .fanControl, .notchMascot, .spacesOrder, .quitApps,
-             .screenOff, .appRing, .altTab, .emojiPicker, .teleprompter, .terminal, .trackpadToggle, .trackpadFlip, .sideButtonScroll, .audioDownload,
+             .screenOff, .appRing, .altTab, .emojiPicker, .teleprompter, .terminal, .trackpadToggle, .trackpadFlip, .sideButtonScroll, .rightButtonLeftClick, .audioDownload,
              .capture, .boothMic, .finderNewFile:
             return false
         }
