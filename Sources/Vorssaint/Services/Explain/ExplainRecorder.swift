@@ -576,9 +576,12 @@ final class ExplainRecorder {
         }
 
         let plain = frames.map(\.frame)
+        let places = ExplainSupport.tidied(places)
         let entries = ExplainSupport.withNotes(ExplainSupport.withColors(
-            ExplainSupport.withPlaces(ExplainSupport.entries(frames: plain, segments: segments),
-                                      frames: plain, places: places),
+            ExplainSupport.withClicks(
+                ExplainSupport.withPlaces(ExplainSupport.entries(frames: plain, segments: segments, language: language),
+                                          frames: plain, places: places),
+                frames: plain, clicks: clicks),
             frames: plain, picks: colors), frames: plain, notes: notes)
         let manager = FileManager.default
         do {
@@ -607,11 +610,24 @@ final class ExplainRecorder {
             if case .frame(let index) = entry { return paths[index] != nil }
             return true
         }
+        // The moments in between, for an agent that needs one.
+        let more = output.appendingPathComponent("more", isDirectory: true)
+        let extra = ExplainSupport.extraFrames(plain, listed: Set(paths.keys))
+        if !extra.isEmpty { try? manager.createDirectory(at: more, withIntermediateDirectories: true) }
+        var extraCount = 0
+        for index in extra {
+            let raw = frames[index]
+            let name = ExplainSupport.extraFileName(number: extraCount + 1, time: raw.frame.time)
+            if (try? ExplainFrameMarker.write(source: raw.file, to: more.appendingPathComponent(name),
+                                              pointer: raw.frame.pointer, isClick: raw.frame.isClick,
+                                              scale: raw.scale, arrow: arrow)) != nil { extraCount += 1 }
+        }
         let notes = [recoveredNote, note].compactMap { $0 }
         let text = ExplainSupport.markdown(entries: kept, frames: plain, duration: duration,
                                            framePath: { paths[$0] ?? "" },
                                            noSpeechNote: notes.isEmpty ? nil : notes.joined(separator: "\n"),
-                                           clicks: clicks, places: places)
+                                           clicks: clicks, places: places,
+                                           morePictures: extraCount > 0 ? more.path + "/" : nil, language: language)
         let file = output.appendingPathComponent(ExplainSupport.recordingFileName(folder: output.lastPathComponent))
         do {
             try text.write(to: file, atomically: true, encoding: .utf8)

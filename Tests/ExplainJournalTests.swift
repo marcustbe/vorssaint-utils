@@ -199,10 +199,10 @@ enum ExplainJournalTests {
         // The recovered text says it was recovered and how far it got.
         let note = "(Vorssaint stopped while this was recording, so it was saved afterwards: everything up to \(ExplainSupport.timestamp(take.duration)).)"
         let plain = take.frames.map(\.frame)
-        let text = ExplainSupport.markdown(entries: ExplainSupport.silentEntries(frames: plain), frames: plain,
+        let text = ExplainSupport.markdown(entries: ExplainSupport.entries(frames: plain, segments: []), frames: plain,
                                            duration: take.duration, framePath: { "/x/\($0).jpg" },
                                            noSpeechNote: note, clicks: take.clicks, places: take.places)
-        suite.expect(text.contains("everything up to 0:40") && text.contains("![0:11 click]"),
+        suite.expect(text.contains("everything up to 0:40") && text.contains(", 0:11 click]"),
                      "the recovered recording.md says how far it got and keeps the click")
     }
 

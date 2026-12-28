@@ -221,14 +221,15 @@ enum ExplainAccessibility {
         }
 
         let role = text(target, kAXRoleAttribute) ?? ""
-        let roleName = roleNames[role] ?? text(target, kAXRoleDescriptionAttribute) ?? "element"
+        let roleName = roleNames[role] ?? "element"
         let name = label(of: target) ?? label(of: hit) ?? childText(of: target)
         var description = roleName
         if let name { description += " “\(trimmed(name, to: 80))”" }
         if role == "AXLink", let url = text(target, kAXURLAttribute), url.hasPrefix("http") {
             description += " (\(trimmed(url, to: 200)))"
         }
-        guard name != nil || role != "" else { return nil }
+        // "group" or the whole page says nothing about what was clicked.
+        guard role != "AXWebArea", name != nil || roleNames[role] != nil else { return nil }
         return (description, app)
     }
 

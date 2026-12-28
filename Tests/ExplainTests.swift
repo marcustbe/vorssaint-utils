@@ -61,6 +61,14 @@ enum ExplainTests {
         suite.expect(!ExplainSupport.routingPrompt(markdown: recording, projects: [(code, "")], chats: [], titleRules: "")
                         .contains("open chats already"), "without open chats only the project is asked for")
 
+        let whole = ExplainSupport.markdown(
+            entries: [.speech(.init(start: 0, end: 1, text: "Fix the bar", words: [.init(start: 0, end: 1, text: "Fix the bar")])),
+                      .frame(index: 0)],
+            frames: [Frame(time: 0.5, pointer: nil, isClick: false, signature: screen(1))], duration: 2,
+            framePath: { _ in "/x.jpg" }, noSpeechNote: nil)
+        suite.expect(ExplainSupport.content(of: whole) == "[0:00] Fix the bar",
+                     "sorting reads the recording, not its reading help or pictures (\(ExplainSupport.content(of: whole)))")
+
         suite.expect(ExplainSupport.hasSpeech(recording)
                      && !ExplainSupport.hasSpeech("(No speech was heard.)\n\n![0:00](/a b/01.jpg)\nIn: Ghost"),
                      "a silent recording is told apart, so it never goes into a running chat")
@@ -128,10 +136,53 @@ enum ExplainTests {
         let pointing = (0..<10).map { Frame(time: Double($0) * 0.2, pointer: CGPoint(x: 100 + Double($0) * 100, y: 100),
                                             isClick: false, signature: screen(40)) }
         let pointed = ExplainSupport.entries(frames: pointing, segments: [])
-        suite.expect(pointed.count == 4, "a moving pointer gets a frame every half second without speech")
-        let pointedInSentence = ExplainSupport.entries(frames: pointing, segments: [sentences[0]])
-            .filter { if case .frame = $0 { return true }; return false }
-        suite.expect(pointedInSentence.count >= 3, "a moving pointer gets frames while a sentence is said")
+        suite.expect(pointed == [.frame(index: 0)], "a pointer passing by isn't listed")
+        suite.expect(ExplainSupport.extraFrames(pointing, listed: [0]).count == 3,
+                     "but it is saved in more/, every half second")
+        let atThis = ExplainSupport.entries(frames: pointing, segments: [sentences[0]])
+        suite.expect(atThis.contains(.frame(index: 5)), "saying \u{201C}this\u{201D} lists where the pointer is right then")
+        suite.expect(ExplainSupport.isPointingWord(" Here,") && !ExplainSupport.isPointingWord("there's")
+                     && ExplainSupport.isPointingWord("denne", language: .danish), "pointing words are told apart")
+        let thisText = ExplainSupport.markdown(entries: atThis, frames: pointing, duration: 2,
+                                               framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(thisText.contains("[0:00] So open this. {1}\n![1, 0:01 pointing](/x/5.jpg)"),
+                     "each picture is marked at its word (\(thisText))")
+        // A pointer that stops somewhere is pointing, also without a word for it.
+        let resting = (0..<30).map { Frame(time: Double($0) * 0.2, pointer: CGPoint(x: $0 < 15 ? 100 : 700, y: 100),
+                                           isClick: false, signature: screen(40)) }
+        suite.expect(ExplainSupport.telling(resting, segments: []) == [0, 15], "a pointer at rest is listed once")
+        // A video or scrolling page doesn't flood the list.
+        let playing = (0..<50).map { Frame(time: Double($0) * 0.2, pointer: CGPoint(x: 100, y: 100), isClick: false,
+                                           signature: screen($0 % 2 == 0 ? 0 : 255)) }
+        suite.expect((3...5).contains(ExplainSupport.telling(playing, segments: []).count),
+                     "a screen that keeps moving gets a picture every 2.5 s")
+        // Quick strokes on one screen: the last picture shows them all.
+        func strokes(every gap: Double) -> [Frame] { (0..<4).map { Frame(time: Double($0) * gap, pointer: CGPoint(x: 100 * $0, y: 100), isClick: false,
+                                          signature: screen(40), isDrawing: true) } }
+        suite.expect(ExplainSupport.telling(strokes(every: 0.7), segments: []) == [3], "quick strokes share one picture")
+        suite.expect(ExplainSupport.telling(strokes(every: 1), segments: []) == [0, 3],
+                     "a stroke that has faded by the last picture keeps its own")
+        // Clicks past the limit stay as text.
+        let clicking = (0..<100).map { Frame(time: Double($0) * 3, pointer: CGPoint(x: $0 * 100, y: 0), isClick: true,
+                                             signature: screen(40)) }
+        let hits = clicking.map { ExplainSupport.ClickTarget(time: $0.time, description: "button \($0.time)", app: nil) }
+        let clickText = ExplainSupport.markdown(
+            entries: ExplainSupport.withClicks(ExplainSupport.entries(frames: clicking, segments: []),
+                                               frames: clicking, clicks: hits),
+            frames: clicking, duration: 300, framePath: { "/x/\($0).jpg" }, noSpeechNote: nil, clicks: hits)
+        suite.expect(clickText.components(separatedBy: "![").count - 1 == ExplainSupport.maximumFrames
+                     && clickText.components(separatedBy: "\nClicked: ").count - 1 == 100,
+                     "too many clicks lose pictures, never their names")
+
+        // Titles lose the browser's additions, and a late address is filled in.
+        let browsing = ExplainSupport.tidied([
+            .init(time: 0, place: .init(app: "Aside", window: "Home / X - Aside", url: nil)),
+            .init(time: 2, place: .init(app: "Aside", window: "Home / X - Aside", url: "https://x.com/home")),
+            .init(time: 4, place: .init(app: "Aside", window: "Home / X – Højt hukommelsesforbrug –1,4 GB - Aside",
+                                        url: "https://x.com/home")),
+        ])
+        suite.expect(browsing == [.init(time: 0, place: .init(app: "Aside", window: "Home / X", url: "https://x.com/home"))],
+                     "one page is one place")
 
         // Capped.
         var many: [Frame] = []
@@ -147,7 +198,7 @@ enum ExplainTests {
         let markdown = ExplainSupport.markdown(entries: movingEntries, frames: moving, duration: 65,
                                                framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
         suite.expect(markdown.hasPrefix("Screen recording with my voice, 1:05 long."), "the header gives the length")
-        suite.expect(markdown.contains("[0:00] So open this.") && markdown.contains("![0:01 click](/x/3.jpg)"),
+        suite.expect(markdown.contains("[0:00] So open this.") && markdown.contains(", 0:01 click](/x/3.jpg)"),
                      "sentences are timed and clicks are labelled")
         // App, window and page changes become headings before the frame that shows them.
         let ghost = ExplainSupport.Place(app: "Ghost", window: "Explain", url: nil)
@@ -189,22 +240,22 @@ enum ExplainTests {
         suite.expect(contextText.contains("In: Ghost — “Explain”")
                      && contextText.contains("In: Google Chrome — “Pricing” — https://example.com/pricing"),
                      "place lines name the app, window and page")
-        suite.expect(contextText.contains("![0:01 click](/x/3.jpg)\nClicked: button “Buy”\n"),
+        suite.expect(contextText.contains(", 0:01 click](/x/3.jpg)\nClicked: button “Buy”\n"),
                      "the click line sits under its frame, without the app when it is the one in front")
         suite.expect(contextText.hasSuffix("Pages I had open:\n- https://example.com/pricing\n- https://example.com/docs\n"),
                      "visited pages are listed once each at the end")
-        suite.expect(!markdown.contains("In:") && !markdown.contains("Pages I had open"),
+        suite.expect(!markdown.contains("\nIn:") && !markdown.contains("Pages I had open"),
                      "without context the text is as before")
         // A frame taken after a pen stroke is always kept and labelled.
         var drawn = still
         drawn[6].isDrawing = true
         let drawnEntries = ExplainSupport.entries(frames: drawn, segments: sentences)
         suite.expect(drawnEntries.contains(.frame(index: 6)), "a drawing frame is always kept")
-        suite.expect(ExplainSupport.silentEntries(frames: drawn).contains(.frame(index: 6)),
+        suite.expect(ExplainSupport.entries(frames: drawn, segments: []).contains(.frame(index: 6)),
                      "a drawing frame is kept without speech too")
         let drawnText = ExplainSupport.markdown(entries: drawnEntries, frames: drawn, duration: 5,
                                                 framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
-        suite.expect(drawnText.contains("![0:03 drawing](/x/6.jpg)") && drawnText.contains(ExplainSupport.drawingHeader),
+        suite.expect(drawnText.contains(", 0:03 drawing](/x/6.jpg)") && drawnText.contains(ExplainSupport.drawingHeader),
                      "drawing frames are labelled and the header explains the red lines")
         suite.expect(!markdown.contains(ExplainSupport.drawingHeader), "no drawing, no drawing note")
         // A color picked while talking sits under the picker's click frame,
@@ -223,10 +274,10 @@ enum ExplainTests {
         let colorText = ExplainSupport.markdown(entries: colorEntries, frames: picking, duration: 5,
                                                 framePath: { "/x/\($0).jpg" }, noSpeechNote: nil,
                                                 clicks: loupe, places: colorPlaces)
-        suite.expect(colorText.contains("![0:01 click](/x/3.jpg)\nPicked color: #E4FF8B\n"),
+        suite.expect(colorText.contains(", 0:01 click](/x/3.jpg)\nPicked color: #E4FF8B\n"),
                      "a picked color sits under the click that picked it (\(colorText))")
         suite.expect(!colorText.contains("Clicked: vindue"), "the picker's loupe isn't named as a click")
-        suite.expect(colorText.contains("[0:04] Fix it?\n\nPicked color: #43211A (copied as rgb(67, 33, 26)) — in Safari"),
+        suite.expect(colorText.contains("[0:04] Fix {3} it?\n![3, 0:04](/x/8.jpg)\nPicked color: #43211A (copied as rgb(67, 33, 26)) — in Safari"),
                      "a pick in another app names it and what was copied (\(colorText))")
         suite.expect(colorText.contains(ExplainSupport.colorHeader) && !markdown.contains(ExplainSupport.colorHeader),
                      "the header explains color lines only when there are some")

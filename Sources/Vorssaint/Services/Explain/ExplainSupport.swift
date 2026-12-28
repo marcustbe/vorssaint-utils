@@ -61,13 +61,22 @@ enum ExplainSupport {
         case project(ChatProject)
     }
 
+    /// A recording's text without the reading help at the top (it names all
+    /// his apps, which would sway the sorting), the pictures and their marks.
+    static func content(of markdown: String) -> String {
+        markdown.split(separator: "\n")
+            .drop { line in !["In: ", "[", "(", "![", "Clicked: "].contains { line.hasPrefix($0) } }
+            .filter { !$0.hasPrefix("![") }.joined(separator: "\n")
+            .replacingOccurrences(of: #" ?\{[0-9]+\}"#, with: "", options: .regularExpression)
+    }
+
     /// Asks a model where a recording belongs: in an open chat that is
     /// already on it, else in which project, and what a new chat about it is
     /// called. `about` describes a project: what is in its folder and what was
     /// worked on lately.
     static func routingPrompt(markdown: String, projects: [(project: ChatProject, about: String)],
                               chats: [OpenChat], titleRules: String) -> String {
-        let recording = markdown.split(separator: "\n").filter { !$0.hasPrefix("![") }.joined(separator: "\n")
+        let recording = content(of: markdown)
         let chatTexts = chats.enumerated().map { index, chat in
             let project = projects.first { $0.project.id == chat.projectId }?.project.title ?? "another project"
             let state = chat.status == "completed" ? "finished its turn" : "working now"
@@ -153,7 +162,7 @@ enum ExplainSupport {
         for line in markdown.split(separator: "\n") {
             guard line.hasPrefix("["), let close = line.firstIndex(of: "]"),
                   line[line.index(after: line.startIndex)..<close].allSatisfy({ $0.isNumber || $0 == ":" }) else { continue }
-            let words = line[line.index(after: close)...].split(separator: " ")
+            let words = line[line.index(after: close)...].split(separator: " ").filter { !$0.hasPrefix("{") }
             guard words.count >= 4 else { continue }
             var title = ""
             for word in words {
@@ -203,6 +212,8 @@ enum ExplainSupport {
         var start: Double
         var end: Double
         var text: String
+        /// Its words with their times, to place a picture at the word it goes with.
+        var words: [Word] = []
     }
 
     /// A word with its place in the audio, as the transcriber gives it.
@@ -262,6 +273,8 @@ enum ExplainSupport {
         case place(PlaceChange)
         case color(ColorPick)
         case note(AppNote)
+        /// A click whose picture isn't listed.
+        case click(ClickTarget)
     }
 
     /// The loupe of the system color picker, as a click names it.
@@ -272,11 +285,20 @@ enum ExplainSupport {
     static let changeThreshold = 6.0
     /// A pointer that moved less than this (pixels) still points at the same thing.
     static let samePointerDistance: CGFloat = 60
-    static let maximumFrames = 80
-    /// A pointer that only moved (same screen) earns a new frame this long after the last one.
+    /// Pictures listed in the text. Agents open two to seven of them, however
+    /// many there are, so only the telling ones are listed; the others are
+    /// saved in `more/`.
+    static let maximumFrames = 40
+    /// Other pictures saved in `more/` at most.
+    static let maximumExtraFrames = 80
+    /// In `more/`, a pointer that only moved earns a frame this long after the last one.
     static let pointerFrameSpacing = 0.5
-    /// A sentence longer than this gets a frame per stretch of this length.
-    static let longSegment = 8.0
+    /// A pointer that stays put this long is pointing, not passing by.
+    static let pointerRest = 0.6
+    /// Rests and moving screens (video, scrolling) get a picture this far apart at most.
+    static let quietSpacing = 2.5
+    /// Pen lines stay on screen for 3 s, so the last stroke's frame shows the ones just before it.
+    static let strokeStays = 2.5
 
     // MARK: - Speech
 
@@ -293,7 +315,7 @@ enum ExplainSupport {
                 .replacingOccurrences(of: "  ", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
-                segments.append(Segment(start: first.start, end: last.end, text: text))
+                segments.append(Segment(start: first.start, end: last.end, text: text, words: current))
             }
             current.removeAll()
         }
@@ -337,122 +359,192 @@ enum ExplainSupport {
         return frame.time - last.time >= pointerFrameSpacing
     }
 
-    /// The frame taken closest to `time` among `candidates` (indices into `frames`).
-    private static func nearest(to time: Double, in candidates: [Int], frames: [Frame]) -> Int? {
-        candidates.min { abs(frames[$0].time - time) < abs(frames[$1].time - time) }
+    private static func sameSpot(_ a: Frame, _ b: Frame) -> Bool {
+        switch (a.pointer, b.pointer) {
+        case let (a?, b?): return hypot(a.x - b.x, a.y - b.y) < samePointerDistance
+        case (nil, nil): return true
+        default: return false
+        }
     }
 
-    /// Which frames go with which sentence. Each sentence gets the frame from
-    /// its middle (long ones one per stretch), every click made while it was
-    /// said, and every new screen or pointer move while it was said.
-    /// Clicks, screen changes and pointer moves between sentences get their own entries.
-    /// Frames that repeat the one before are dropped.
-    static func entries(frames: [Frame], segments: [Segment]) -> [Entry] {
-        guard !frames.isEmpty else { return segments.map { .speech($0) } }
-        guard !segments.isEmpty else { return silentEntries(frames: frames) }
+    private static func sameScreen(_ a: Frame, _ b: Frame) -> Bool {
+        difference(a.signature, b.signature) <= changeThreshold
+    }
 
-        // Each frame belongs to the sentence being said, else to the gap
-        // before the next one.
-        var picked: [(order: Double, entry: Entry)] = []
-        var claimed = Set<Int>()
-
-        for (segmentIndex, segment) in segments.enumerated() {
-            picked.append((segment.start, .speech(segment)))
-            let windowStart = segment.start - 0.3
-            let windowEnd = segmentIndex + 1 < segments.count
-                ? min(segment.end + 0.6, segments[segmentIndex + 1].start)
-                : segment.end + 1.5
-            let inside = frames.indices.filter {
-                frames[$0].time >= windowStart && frames[$0].time < windowEnd
-            }
-            var chosen = Set<Int>()
-            let duration = max(segment.end - segment.start, 0.1)
-            let stretches = max(1, Int((duration / longSegment).rounded(.up)))
-            for stretch in 0..<stretches {
-                let time = segment.start + duration * (Double(stretch) + 0.5) / Double(stretches)
-                if let index = nearest(to: time, in: inside, frames: frames)
-                    ?? nearest(to: time, in: Array(frames.indices), frames: frames) {
-                    chosen.insert(index)
-                }
-            }
-            inside.filter { frames[$0].isMarked }.forEach { chosen.insert($0) }
-            var shown: Frame?
-            for index in inside where shown.map({ adds(frames[index], after: $0) }) ?? true {
-                chosen.insert(index)
-                shown = frames[index]
-            }
-            for index in chosen.sorted() where !claimed.contains(index) {
-                claimed.insert(index)
-                // Frames sit after the sentence's text, in time order.
-                picked.append((segment.start + 0.0001 + frames[index].time / 100_000, .frame(index: index)))
-            }
+    /// "this", "here": said while pointing at something.
+    static func isPointingWord(_ word: String, language: ExplainLanguage = .english) -> Bool {
+        let plain = word.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted)
+        switch language {
+        case .english: return ["this", "here", "these", "those"].contains(plain)
+        case .danish: return ["her", "denne", "dette", "disse", "herover", "hernede", "heroppe"].contains(plain)
         }
+    }
 
-        // Clicks, new screens and pointer moves outside every sentence.
-        var lastKept: Frame?
-        for index in frames.indices where !claimed.contains(index) {
+    /// The pictures worth listing, by index: drawings, clicks, the moment he
+    /// says "this" or "here", each new screen once it stands still, and where
+    /// the pointer rests. A pointer passing by isn't one.
+    static func telling(_ frames: [Frame], segments: [Segment], language: ExplainLanguage = .english) -> [Int] {
+        guard !frames.isEmpty else { return [] }
+        var chosen = Set<Int>()
+        for index in frames.indices.reversed() where frames[index].isMarked {
             let frame = frames[index]
-            let inSentence = segments.contains { frame.time >= $0.start - 0.3 && frame.time < $0.end + 0.6 }
-            guard !inSentence else { continue }
-            if frame.isMarked || lastKept.map({ adds(frame, after: $0) }) == true {
-                claimed.insert(index)
-                picked.append((frame.time, .frame(index: index)))
-                lastKept = frame
-            } else if lastKept == nil {
-                lastKept = frame
+            // The last of a few quick strokes shows them all; the last of a
+            // double click is enough. From the end, so a stroke is only left
+            // out when a listed picture still shows it.
+            let covered = chosen.map { frames[$0] }.contains { later in
+                guard later.time - frame.time <= strokeStays, sameScreen(frame, later) else { return false }
+                if frame.isDrawing { return later.isDrawing }
+                return later.isClick && later.time - frame.time <= 1 && sameSpot(frame, later)
             }
+            if !covered { chosen.insert(index) }
+        }
+        for word in segments.flatMap(\.words) where isPointingWord(word.text, language: language) {
+            // Said a moment after the pointer arrives, so the end of the word.
+            guard let index = frames.indices.min(by: {
+                abs(frames[$0].time - word.end) < abs(frames[$1].time - word.end)
+            }), abs(frames[index].time - word.end) <= 2.2 else { continue }
+            let near = chosen.contains { abs(frames[$0].time - frames[index].time) <= 1.5 && sameScreen(frames[$0], frames[index])
+                && (frames[$0].isDrawing || sameSpot(frames[$0], frames[index])) }
+            if !near { chosen.insert(index) }
         }
 
-        let ordered = picked.sorted { $0.order < $1.order }.map(\.entry)
-        return capped(dedupe(ordered, frames: frames), frames: frames)
+        // New screens and rests, compared with the picture listed before them.
+        var last: Int?
+        for index in frames.indices {
+            if chosen.contains(index) { last = index; continue }
+            let frame = frames[index]
+            guard let previous = last else {
+                // The first screen, unless a marked picture of it comes right after.
+                if chosen.contains(where: { frames[$0].time - frame.time <= strokeStays && sameScreen(frames[$0], frame) }) {
+                    continue
+                }
+                chosen.insert(index)
+                last = index
+                continue
+            }
+            let next = index + 1 < frames.count ? frames[index + 1] : nil
+            let waited = frame.time - frames[previous].time >= quietSpacing
+            if !sameScreen(frame, frames[previous]) {
+                guard waited || next.map({ sameScreen(frame, $0) }) ?? true else { continue }
+            } else {
+                guard waited, !sameSpot(frame, frames[previous]) else { continue }
+                // Nothing is stored while nothing moves, so the next frame's time tells how long it stayed.
+                let left = frames[(index + 1)...].first { !sameSpot($0, frame) }
+                guard (left?.time ?? .infinity) - frame.time >= pointerRest else { continue }
+            }
+            // One is coming up that shows the same.
+            if let coming = frames[(index + 1)...].prefix(while: { $0.time - frame.time <= 0.5 }).indices
+                .first(where: { chosen.contains($0) }), sameScreen(frames[coming], frame) { continue }
+            chosen.insert(index)
+            last = index
+        }
+
+        var kept: [Int] = []
+        for index in chosen.sorted() {
+            if let before = kept.last, repeats(frames[index], of: frames[before]) { continue }
+            kept.append(index)
+        }
+        return thinned(kept, to: maximumFrames, frames: frames)
     }
 
-    /// No speech: the first frame, every click, every new screen and every pointer move.
-    static func silentEntries(frames: [Frame]) -> [Entry] {
-        var entries: [Entry] = []
-        var lastKept: Frame?
+    /// The sentences with their pictures: each picture after the sentence
+    /// being said (or said last) when it was taken.
+    static func entries(frames: [Frame], segments: [Segment], language: ExplainLanguage = .english) -> [Entry] {
+        var ordered = segments.map { (order: $0.start, entry: Entry.speech($0)) }
+        for index in telling(frames, segments: segments, language: language) {
+            let time = frames[index].time
+            let said = segments.last { $0.start - 0.3 <= time }
+            ordered.append((max(time, (said?.start ?? 0) + 0.0001 + time / 100_000), .frame(index: index)))
+        }
+        return ordered.sorted { $0.order < $1.order }.map(\.entry)
+    }
+
+    /// What else was on screen, for `more/`: every new screen and pointer
+    /// move that isn't listed.
+    static func extraFrames(_ frames: [Frame], listed: Set<Int>) -> [Int] {
+        var last: Frame?
+        var extra: [Int] = []
         for (index, frame) in frames.enumerated() {
-            if let lastKept, !adds(frame, after: lastKept) { continue }
-            entries.append(.frame(index: index))
-            lastKept = frame
+            if listed.contains(index) { last = frame; continue }
+            if let last, !adds(frame, after: last) { continue }
+            extra.append(index)
+            last = frame
         }
-        return capped(entries, frames: frames)
+        return thinned(extra, to: maximumExtraFrames, frames: frames)
     }
 
-    private static func dedupe(_ entries: [Entry], frames: [Frame]) -> [Entry] {
-        var result: [Entry] = []
-        var lastFrame: Frame?
-        for entry in entries {
-            if case .frame(let index) = entry {
-                if let lastFrame, repeats(frames[index], of: lastFrame) { continue }
-                lastFrame = frames[index]
+    /// Thins evenly past `limit`: the quiet pictures go first, then clicks.
+    /// Drawings always stay.
+    private static func thinned(_ indices: [Int], to limit: Int, frames: [Frame]) -> [Int] {
+        guard indices.count > limit else { return indices }
+        var kept = indices.filter { frames[$0].isDrawing }
+        for group in [indices.filter { frames[$0].isClick && !frames[$0].isDrawing },
+                      indices.filter { !frames[$0].isMarked }] where !group.isEmpty {
+            let room = min(max(0, limit - kept.count), group.count)
+            let step = Double(group.count) / Double(max(room, 1))
+            kept += (0..<room).map { group[Int(Double($0) * step)] }
+        }
+        return kept.sorted()
+    }
+
+    /// What was clicked, as a line of its own, where the click's picture
+    /// isn't listed. Names once what a double click hit.
+    static func withClicks(_ entries: [Entry], frames: [Frame], clicks: [ClickTarget]) -> [Entry] {
+        let named = entries.compactMap { entry -> ClickTarget? in
+            guard case .frame(let index) = entry else { return nil }
+            return clickTarget(for: frames[index], in: clicks)
+        }
+        var result = entries
+        var last: ClickTarget?
+        for click in clicks.sorted(by: { $0.time < $1.time }) where click.app != colorSamplerApp {
+            func same(_ other: ClickTarget) -> Bool {
+                abs(other.time - click.time) <= 1 && other.description == click.description
             }
-            result.append(entry)
+            guard !named.contains(where: { $0 == click || same($0) }), last.map(same) != true else { continue }
+            last = click
+            let before = result.lastIndex { (time(of: $0, frames: frames) ?? .infinity) <= click.time + 0.05 }
+            result.insert(.click(click), at: before.map { $0 + 1 } ?? 0)
         }
         return result
     }
 
-    /// Thins frames evenly past `maximumFrames`, never dropping a click or drawing.
-    private static func capped(_ entries: [Entry], frames: [Frame]) -> [Entry] {
-        let frameIndices = entries.compactMap { entry -> Int? in
-            if case .frame(let index) = entry { return index }
-            return nil
+    /// The sentence with "{3}" after the word being said when picture 3 was taken.
+    static func anchored(_ segment: Segment, pictures: [(number: Int, time: Double)]) -> String {
+        guard !segment.words.isEmpty, !pictures.isEmpty else { return segment.text }
+        var pieces = segment.words.map(\.text)
+        for picture in pictures {
+            // After the whole sentence it needs no mark: it is listed right below.
+            guard picture.time < segment.end + 0.3 else { continue }
+            let at = segment.words.lastIndex { $0.start <= picture.time } ?? 0
+            pieces[at] += " {\(picture.number)}"
         }
-        guard frameIndices.count > maximumFrames else { return entries }
-        let clicks = frameIndices.filter { frames[$0].isMarked }
-        let others = frameIndices.filter { !frames[$0].isMarked }
-        let room = max(0, maximumFrames - clicks.count)
-        var keep = Set(clicks)
-        if room > 0, !others.isEmpty {
-            let step = Double(others.count) / Double(room)
-            for slot in 0..<min(room, others.count) {
-                keep.insert(others[Int(Double(slot) * step)])
+        return pieces.joined().replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Window titles without the browser's own additions, addresses filled
+    /// in where the first look came too early, and no change that isn't one.
+    static func tidied(_ places: [PlaceChange]) -> [PlaceChange] {
+        var result = places.sorted { $0.time < $1.time }
+        for index in result.indices {
+            guard var window = result[index].place.window else { continue }
+            let app = result[index].place.app
+            for dash in [" - ", " – ", " — "] where window.hasSuffix(dash + app) {
+                window = String(window.dropLast(dash.count + app.count))
             }
+            if let memory = window.range(of: #"\s[–-]\s(Højt hukommelsesforbrug|High memory usage).*$"#, options: .regularExpression) {
+                window.removeSubrange(memory)
+            }
+            result[index].place.window = window
         }
-        return entries.filter { entry in
-            if case .frame(let index) = entry { return keep.contains(index) }
-            return true
+        for index in result.indices where result[index].place.url == nil {
+            let place = result[index].place
+            result[index].place.url = result.first {
+                $0.place.app == place.app && $0.place.window == place.window && $0.place.url != nil
+            }?.place.url
         }
+        var kept: [PlaceChange] = []
+        for change in result where change.place != kept.last?.place { kept.append(change) }
+        return kept
     }
 
     // MARK: - Context
@@ -492,7 +584,12 @@ enum ExplainSupport {
             pending.removeFirst()
         }
         for entry in entries {
-            if case .frame(let index) = entry { emit(upTo: frames[index].time) }
+            switch entry {
+            case .frame(let index): emit(upTo: frames[index].time)
+            // What he says next is about the new place, with or without a picture of it.
+            case .speech(let segment): emit(upTo: segment.start - 0.5)
+            default: break
+            }
             result.append(entry)
         }
         emit(upTo: .infinity)
@@ -563,7 +660,13 @@ enum ExplainSupport {
         case .place(let change): return change.time
         case .color(let pick): return pick.time
         case .note(let note): return note.time
+        case .click(let click): return click.time
         }
+    }
+
+    static func clickLine(_ target: ClickTarget, currentApp: String?) -> String {
+        guard let app = target.app, app != currentApp else { return "Clicked: \(target.description)" }
+        return "Clicked: \(target.description) — in \(app)"
     }
 
     static func colorLine(_ pick: ColorPick, currentApp: String?) -> String {
@@ -614,29 +717,56 @@ enum ExplainSupport {
         "recording-\(folder).md"
     }
 
+    /// `more/0.07-3.jpg`: 0:07, the third extra picture.
+    static func extraFileName(number: Int, time: Double) -> String {
+        "\(timestamp(time).replacingOccurrences(of: ":", with: "."))-\(number).jpg"
+    }
+
     static func frameFileName(index: Int, time: Double) -> String {
         let whole = max(0, Int(time.rounded(.down)))
         return String(format: "%02d-%d.%02d.jpg", index, whole / 60, whole % 60)
     }
 
-    static let header = "Screen recording with my voice, %@ long. In each frame a red ring marks where my pointer is; a filled ring means I clicked there."
-    static let drawingHeader = " Red lines are marks I drew on the screen to point at something."
-    static let contextHeader = " “In:” lines say which app, window and web page were in front from then on; “Clicked:” lines name what I clicked, as the app reports it."
-    static let colorHeader = " “Picked color:” lines are colors I picked off the screen with a color picker at that moment."
+    /// Written for the agent that gets the file.
+    static let header = """
+        Screen recording with my voice, %@ long. This is a message from me to you: what I say is what I want, and the \
+        pictures show what I mean by it.
+
+        How to read it:
+        - Find everything I ask for in my words first; there is often more than one thing, and I may correct myself \
+        later on.
+        """
+    static let picturesHeader = """
+        - {3} in a sentence marks the word I was saying when picture 3 was taken. A red ring shows my pointer, a filled \
+        ring a click.
+        - Before you start, open the pictures labelled drawing, click or pointing that go with what I ask for. The \
+        others only show what was on screen.
+        - What is on screen can have nothing to do with what I'm saying. Then go by my words. Explain's own recording \
+        bar (the pill at the bottom) is never in the pictures.
+        """
+    /// Apple's speech model takes no word list (tried 2026-12-28), so the reader gets it.
+    static let namesHeader = """
+        - Speech-to-text gets names wrong. My apps are Vorssaint (often “Versan”, “Versant”), its Explain, Ghost, \
+        Intent, Timeline, Outlier, Aside and Capture; I also talk about Claude and Codex.
+        """
+    static let drawingHeader = "- Red lines are marks I drew on the screen to point at something."
+    static let contextHeader = "- “In:” is the app, window and web page in front from then on; “Clicked:” is what I clicked, as the app reports it."
+    static let colorHeader = "- “Picked color:” lines are colors I picked off the screen with a color picker at that moment."
 
     /// " “Timeline:” lines are what Timeline noted at that moment." for the apps that added notes.
     static func notesHeader(apps: [String]) -> String {
         guard !apps.isEmpty else { return "" }
         let labels = apps.map { "“\($0):”" }
         let names = apps.count == 1 ? apps[0] : "those apps"
-        return " \(labels.joined(separator: " and ")) lines are what \(names) noted at that moment."
+        return "- \(labels.joined(separator: " and ")) lines are what \(names) noted at that moment."
     }
 
     /// The text that is pasted: what was said, with the frames in between as
     /// Markdown pictures pointing at their files.
     static func markdown(entries: [Entry], frames: [Frame], duration: Double,
                          framePath: (Int) -> String, noSpeechNote: String?,
-                         clicks: [ClickTarget] = [], places: [PlaceChange] = []) -> String {
+                         clicks: [ClickTarget] = [], places: [PlaceChange] = [],
+                         morePictures: String? = nil, language: ExplainLanguage = .english) -> String {
         let hasContext = !clicks.isEmpty || !places.isEmpty
         let hasColors = entries.contains { if case .color = $0 { return true }; return false }
         let hasDrawing = entries.contains { entry in
@@ -647,27 +777,50 @@ enum ExplainSupport {
         for entry in entries {
             if case .note(let note) = entry, !noteApps.contains(note.app) { noteApps.append(note.app) }
         }
-        var lines = [String(format: header, timestamp(duration)) + (hasDrawing ? drawingHeader : "")
-            + (hasContext ? contextHeader : "") + (hasColors ? colorHeader : "") + notesHeader(apps: noteApps)]
-        if let noSpeechNote { lines.append(noSpeechNote) }
+        // Pictures are numbered as their files are.
+        let shown = entries.compactMap { entry -> Int? in
+            if case .frame(let index) = entry { return index }
+            return nil
+        }
+        let hasSpeech = entries.contains { if case .speech = $0 { return true }; return false }
+        let spokenWords = entries.flatMap { entry -> [Word] in
+            if case .speech(let segment) = entry { return segment.words }
+            return []
+        }
+        var lines = [String(format: header, timestamp(duration))]
+        if !shown.isEmpty { lines.append(picturesHeader) }
+        if hasDrawing { lines.append(drawingHeader) }
+        if hasContext { lines.append(contextHeader) }
+        if hasColors { lines.append(colorHeader) }
+        if !noteApps.isEmpty { lines.append(notesHeader(apps: noteApps)) }
+        if hasSpeech { lines.append(namesHeader) }
+        if let morePictures { lines.append("- In-between moments, if you need one: \(morePictures) (named by their time).") }
+        if let noSpeechNote { lines += ["", noSpeechNote] }
         lines.append("")
         var lastWasSpeech = false
         var currentApp: String?
-        for entry in entries {
+        for (position, entry) in entries.enumerated() {
             switch entry {
             case .speech(let segment):
+                let next = entries[(position + 1)...].firstIndex { if case .speech = $0 { return true }; return false }
+                let pictures = entries[position..<(next ?? entries.endIndex)].compactMap { entry -> (Int, Double)? in
+                    guard case .frame(let index) = entry, let number = shown.firstIndex(of: index) else { return nil }
+                    return (number + 1, frames[index].time)
+                }
                 if !lastWasSpeech, lines.last != "" { lines.append("") }
-                lines.append("[\(timestamp(segment.start))] \(segment.text)")
+                lines.append("[\(timestamp(segment.start))] \(anchored(segment, pictures: pictures))")
                 lastWasSpeech = true
             case .frame(let index):
                 let frame = frames[index]
-                let label = timestamp(frame.time) + (frame.isClick ? " click" : frame.isDrawing ? " drawing" : "")
+                let isPointing = spokenWords.contains {
+                    isPointingWord($0.text, language: language) && abs($0.end - frame.time) <= 0.6
+                }
+                let label = "\((shown.firstIndex(of: index) ?? 0) + 1), \(timestamp(frame.time))"
+                    + (frame.isClick ? " click" : frame.isDrawing ? " drawing" : isPointing ? " pointing" : "")
                 lines.append("![\(label)](\(framePath(index)))")
                 // The picker's loupe says nothing; its "Picked color:" line does.
                 if let target = clickTarget(for: frame, in: clicks), target.app != colorSamplerApp {
-                    var line = "Clicked: \(target.description)"
-                    if let app = target.app, app != currentApp { line += " — in \(app)" }
-                    lines.append(line)
+                    lines.append(clickLine(target, currentApp: currentApp))
                 }
                 lines.append("")
                 lastWasSpeech = false
@@ -677,6 +830,12 @@ enum ExplainSupport {
                     lines.removeLast()
                 }
                 lines.append(colorLine(pick, currentApp: currentApp))
+                lines.append("")
+                lastWasSpeech = false
+            case .click(let target):
+                if lastWasSpeech { lines.append("") }
+                if lines.last == "", lines.dropLast().last?.hasPrefix("Clicked:") == true { lines.removeLast() }
+                lines.append(clickLine(target, currentApp: currentApp))
                 lines.append("")
                 lastWasSpeech = false
             case .note(let note):
