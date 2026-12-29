@@ -58,6 +58,14 @@ enum RightButtonLeftClickSupport {
             && usage == 2
     }
 
+    /// Logi Options+ takes the wheel click from the mouse and posts its own
+    /// middle click through the HID system: no sender and no process id. A
+    /// real mouse always has a sender, and an app's own click a process id.
+    static func isWheelClickFromLogiOptions(senderID: UInt64, processID: Int64,
+                                            processIsAgent: Bool, liftConnected: Bool) -> Bool {
+        liftConnected && senderID == 0 && (processID == 0 || processIsAgent)
+    }
+
     /// Resolves a CoreGraphics event type and button number to a physical
     /// button and phase handled by this feature.
     static func input(for type: CGEventType, buttonNumber: Int64) -> (button: PhysicalButton, phase: Phase)? {

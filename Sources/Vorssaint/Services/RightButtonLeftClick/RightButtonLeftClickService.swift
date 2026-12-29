@@ -308,12 +308,17 @@ final class RightButtonLeftClickService: ObservableObject {
         return refreshSenderIDs(unseenSenderID: senderID)
     }
 
-    /// Logi Options+ can take the wheel click from the mouse and post its own
-    /// middle click, which has no HID sender. It counts as the Lift's while a
-    /// Lift is connected.
-    private func isWheelClickFromLogiAgent(_ event: CGEvent) -> Bool {
-        guard let pid = pid_t(exactly: event.getIntegerValueField(.eventSourceUnixProcessID)), pid > 0,
-              lock.withLock({ !liftSenderIDs.isEmpty }) else { return false }
+    private func isWheelClickFromLogiOptions(_ event: CGEvent) -> Bool {
+        let processID = event.getIntegerValueField(.eventSourceUnixProcessID)
+        return RightButtonLeftClickSupport.isWheelClickFromLogiOptions(
+            senderID: HIDEventSender.senderID(of: event),
+            processID: processID,
+            processIsAgent: Self.isLogiAgent(processID),
+            liftConnected: lock.withLock { !liftSenderIDs.isEmpty })
+    }
+
+    private static func isLogiAgent(_ processID: Int64) -> Bool {
+        guard let pid = pid_t(exactly: processID), pid > 0 else { return false }
         var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
         return SideButtonScrollSupport.isAgent(executablePath: String(cString: path))
@@ -368,7 +373,7 @@ final class RightButtonLeftClickService: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
         guard isFromLogitechLift(event)
-                || (input.button == .wheel && isWheelClickFromLogiAgent(event)) else {
+                || (input.button == .wheel && isWheelClickFromLogiOptions(event)) else {
             if input.button == .wheel, input.phase == .down {
                 let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
                 Self.log.notice("wheel click left alone; sender \(HIDEventSender.senderID(of: event), privacy: .public), pid \(pid, privacy: .public)")

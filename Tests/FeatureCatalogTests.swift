@@ -519,6 +519,13 @@ enum FeatureCatalogTests {
                             && Remap.input(for: .otherMouseDown, buttonNumber: 3) == nil
                             && Remap.input(for: .leftMouseDown, buttonNumber: 0) == nil,
                          "only right button and wheel click are mapped")
+            func wheel(_ sender: UInt64, _ pid: Int64, agent: Bool = false, lift: Bool = true) -> Bool {
+                Remap.isWheelClickFromLogiOptions(senderID: sender, processID: pid,
+                                                  processIsAgent: agent, liftConnected: lift)
+            }
+            suite.expect(wheel(0, 0) && wheel(0, 42, agent: true)
+                            && !wheel(0, 42) && !wheel(7, 0) && !wheel(0, 0, lift: false),
+                         "a wheel click posted by Logi Options+ counts, another mouse's or app's does not")
             let excluded = Remap.normalizedBundleIDs(Remap.defaultExcludedBundleIDs)
             suite.expect(Remap.isExcluded(frontmostBundleID: "com.figma.Desktop", excludedNormalized: excluded)
                             && Remap.isExcluded(frontmostBundleID: "COM.FIGMA.DESKTOP", excludedNormalized: excluded)
