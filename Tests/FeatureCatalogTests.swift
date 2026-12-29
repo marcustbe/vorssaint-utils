@@ -519,6 +519,21 @@ enum FeatureCatalogTests {
                             && Remap.input(for: .otherMouseDown, buttonNumber: 3) == nil
                             && Remap.input(for: .leftMouseDown, buttonNumber: 0) == nil,
                          "only right button and wheel click are mapped")
+            typealias Lift = Remap.LiftMessage
+            let toLeft = Lift.setRightButton(featureIndex: 9, asLeft: true)
+            suite.expect(Array(toLeft.prefix(7)) == [9, 0x3D, 0, 0x51, 0, 0, 0x50] && toLeft.count == 18
+                            && Lift.setRightButton(featureIndex: 9, asLeft: false)[6] == 0x51,
+                         "the Lift is told which click its right button sends")
+            var answer = toLeft
+            answer[1] = 0x3B
+            suite.expect(Lift.rightButtonChange(in: toLeft, featureIndex: 9).map { $0.asLeft && $0.isOurs } == true
+                            && Lift.rightButtonChange(in: answer, featureIndex: 9).map { $0.isOurs } == false
+                            && Lift.rightButtonChange(in: toLeft, featureIndex: 8) == nil
+                            && Lift.featureIndex(in: [0, 0x0D, 9] + [UInt8](repeating: 0, count: 15)) == 9
+                            && Lift.featureIndex(in: [0, 0x0B, 9] + [UInt8](repeating: 0, count: 15)) == nil,
+                         "the mouse's answers are told apart by who asked")
+            suite.expect(Remap.isLiftName("LIFT") && !Remap.isLiftName("MX Master 3S") && !Remap.isLiftName(nil),
+                         "only a Lift is set")
             func wheel(_ sender: UInt64, _ pid: Int64, agent: Bool = false, lift: Bool = true) -> Bool {
                 Remap.isWheelClickFromLogiOptions(senderID: sender, processID: pid,
                                                   processIsAgent: agent, liftConnected: lift)

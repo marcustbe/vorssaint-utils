@@ -9,8 +9,8 @@ import os
 /// the channel Logi Options+ uses. The mouse's input device is no use here:
 /// Karabiner-Elements opens it exclusively when it remaps a button.
 ///
-/// It only subscribes. Nothing is ever written to the mouse, and macOS shares
-/// one connection between every app that listens.
+/// It only listens unless its owner calls `send`. macOS shares one connection
+/// between every app that listens.
 final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private static let service = CBUUID(string: "00010000-0000-1000-8000-011F2000046D")
     private static let messages = CBUUID(string: "00010001-0000-1000-8000-011F2000046D")
@@ -19,12 +19,18 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
     private let log: Logger
     private let onMessage: ([UInt8]) -> Void
     private let onLost: () -> Void
+    private let accepts: (String?) -> Bool
+    private let onReady: () -> Void
+    private var channels: [UUID: CBCharacteristic] = [:]
     private var central: CBCentralManager?
     private var mice: [UUID: CBPeripheral] = [:]
     private var cancelled = false
 
     /// Everything runs on `queue`, callbacks included.
-    init(queue: DispatchQueue, log: Logger, onMessage: @escaping ([UInt8]) -> Void, onLost: @escaping () -> Void) {
+    init(queue: DispatchQueue, log: Logger, onMessage: @escaping ([UInt8]) -> Void, onLost: @escaping () -> Void,
+         accepts: @escaping (String?) -> Bool = { _ in true }, onReady: @escaping () -> Void = {}) {
+        self.accepts = accepts
+        self.onReady = onReady
         self.queue = queue
         self.log = log
         self.onMessage = onMessage
@@ -42,11 +48,20 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
         queue.async { [self] in findMice() }
     }
 
+    /// Call on `queue`.
+    func send(_ message: [UInt8]) {
+        for (id, channel) in channels {
+            guard let mouse = mice[id], mouse.state == .connected else { continue }
+            mouse.writeValue(Data(message), for: channel, type: .withResponse)
+        }
+    }
+
     func cancel() {
         queue.async { [self] in
             cancelled = true
             for mouse in mice.values { central?.cancelPeripheralConnection(mouse) }
             mice = [:]
+            channels = [:]
             central?.delegate = nil
             central = nil
         }
@@ -55,7 +70,7 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
     private func findMice() {
         guard let central, central.state == .poweredOn else { return }
         for mouse in central.retrieveConnectedPeripherals(withServices: [Self.service])
-        where mice[mouse.identifier] == nil {
+        where mice[mouse.identifier] == nil && accepts(mouse.name) {
             mice[mouse.identifier] = mouse
             mouse.delegate = self
             central.connect(mouse)
@@ -66,6 +81,7 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
         log.notice("bluetooth state \(central.state.rawValue, privacy: .public)")
         guard central.state == .poweredOn else {
             mice = [:]
+            channels = [:]
             onLost()
             return
         }
@@ -81,6 +97,7 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        channels[peripheral.identifier] = nil
         onLost()
         guard !cancelled, mice[peripheral.identifier] != nil else { return }
         // Waits, without scanning, until the mouse is back.
@@ -102,6 +119,9 @@ final class SideButtonMouseLink: NSObject, CBCentralManagerDelegate, CBPeriphera
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
                     error: Error?) {
         log.notice("listening to a mouse: \(characteristic.isNotifying, privacy: .public) \(error?.localizedDescription ?? "", privacy: .public)")
+        guard characteristic.isNotifying, !cancelled else { return }
+        channels[peripheral.identifier] = characteristic
+        onReady()
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {

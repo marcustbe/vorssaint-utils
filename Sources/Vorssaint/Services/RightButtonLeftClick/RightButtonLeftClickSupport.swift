@@ -58,6 +58,44 @@ enum RightButtonLeftClickSupport {
             && usage == 2
     }
 
+    static func isLiftName(_ name: String?) -> Bool {
+        name?.range(of: "lift", options: .caseInsensitive) != nil
+    }
+
+    /// Logitech HID++ 2.0 messages for the mouse's own button map (feature
+    /// 0x1B04), as sent over Bluetooth: feature index, function and sender,
+    /// then 16 bytes. The Lift does not list its right button (0x51) as
+    /// remappable, but takes left (0x50) for it and reports it back.
+    enum LiftMessage {
+        /// Tells our own answers from those to Logi Options+.
+        private static let sender: UInt8 = 0x0D
+        private static let left: UInt8 = 0x50
+        private static let right: UInt8 = 0x51
+
+        private static func message(_ bytes: [UInt8]) -> [UInt8] {
+            bytes + [UInt8](repeating: 0, count: 18 - bytes.count)
+        }
+
+        static let findFeature = message([0x00, sender, 0x1B, 0x04])
+
+        static func setRightButton(featureIndex: UInt8, asLeft: Bool) -> [UInt8] {
+            message([featureIndex, 0x30 | sender, 0x00, right, 0x00, 0x00, asLeft ? left : right])
+        }
+
+        static func featureIndex(in message: [UInt8]) -> UInt8? {
+            guard message.count == 18, message[0] == 0, message[1] == sender, message[2] != 0 else { return nil }
+            return message[2]
+        }
+
+        /// The mouse answers every app's change to all that listen.
+        static func rightButtonChange(in message: [UInt8], featureIndex: UInt8) -> (asLeft: Bool, isOurs: Bool)? {
+            guard message.count == 18, message[0] == featureIndex, message[1] >> 4 == 3,
+                  message[2] == 0, message[3] == right, message[5] == 0,
+                  message[6] == left || message[6] == right else { return nil }
+            return (message[6] == left, message[1] & 0x0F == sender)
+        }
+    }
+
     /// Logi Options+ takes the wheel click from the mouse and posts its own
     /// middle click through the HID system: no sender and no process id. A
     /// real mouse always has a sender, and an app's own click a process id.

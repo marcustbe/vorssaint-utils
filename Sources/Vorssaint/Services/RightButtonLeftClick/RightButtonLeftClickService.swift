@@ -15,6 +15,10 @@ import os
 /// - Right button -> left click (except when an excluded app, Figma by default,
 ///   is in front)
 ///
+/// The right button is set in the mouse itself (`LiftRightButtonRemap`): an
+/// event renamed here leaves the system holding a right button, which breaks
+/// drags. Renaming stays as the fallback until the mouse has the setting.
+///
 /// Matches only events whose HID sender is the Logitech Lift, so the trackpad
 /// and other mice are never touched. Runs on the dedicated pointer thread so
 /// clicks never wait on UI drawing. Requires Accessibility.
@@ -55,6 +59,8 @@ final class RightButtonLeftClickService: ObservableObject {
     private var hidManager: IOHIDManager?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var pendingWakeRefresh: DispatchWorkItem?
+    private var mouseRemap: LiftRightButtonRemap?
+    private var mouseRemapRetry = false
 
     private init() {
         SessionActivity.shared.onChange { [weak self] active in
@@ -116,6 +122,7 @@ final class RightButtonLeftClickService: ObservableObject {
     private func start() {
         guard tap == nil else {
             isRunning = true
+            updateMouseRemap()
             return
         }
         guard AXIsProcessTrusted() else {
@@ -155,6 +162,8 @@ final class RightButtonLeftClickService: ObservableObject {
         PointerTapRunLoop.add(source)
         CGEvent.tapEnable(tap: created, enable: true)
         isRunning = true
+        mouseRemap = LiftRightButtonRemap(log: Self.log)
+        updateMouseRemap()
         Self.log.notice("started; Lift sender count=\(self.lock.withLock { self.liftSenderIDs.count }, privacy: .public)")
     }
 
@@ -177,6 +186,8 @@ final class RightButtonLeftClickService: ObservableObject {
     private func tearDownTap() {
         removeObservers()
         stopDeviceObservation()
+        mouseRemap?.cancel()
+        mouseRemap = nil
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
@@ -195,6 +206,26 @@ final class RightButtonLeftClickService: ObservableObject {
         if isRunning { isRunning = false }
     }
 
+    /// Main thread. Waits while a button is held: a click that brings Figma
+    /// forward must be let go as the button it was pressed as.
+    private func updateMouseRemap() {
+        guard let mouseRemap else { return }
+        if CGEventSource.buttonState(.hidSystemState, button: .left)
+            || CGEventSource.buttonState(.hidSystemState, button: .right) {
+            guard !mouseRemapRetry else { return }
+            mouseRemapRetry = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                self?.mouseRemapRetry = false
+                self?.updateMouseRemap()
+            }
+            return
+        }
+        mouseRemap.set(asLeft: lock.withLock {
+            !RightButtonLeftClickSupport.isExcluded(frontmostBundleID: frontmostBundleID,
+                                                    excludedNormalized: excludedNormalized)
+        })
+    }
+
     // MARK: - Observers & HID device matching
 
     private func installObservers() {
@@ -209,6 +240,7 @@ final class RightButtonLeftClickService: ObservableObject {
                 self.lock.withLock {
                     self.frontmostBundleID = id
                 }
+                self.updateMouseRemap()
             },
             center.addObserver(forName: NSWorkspace.didWakeNotification,
                                object: nil, queue: .main) { [weak self] _ in
@@ -262,6 +294,7 @@ final class RightButtonLeftClickService: ObservableObject {
         guard let context else { return }
         let service = Unmanaged<RightButtonLeftClickService>.fromOpaque(context).takeUnretainedValue()
         service.refreshSenderIDs()
+        service.mouseRemap?.refresh()
     }
 
     /// Scans current HID event services for the Logitech Lift and caches all
@@ -429,6 +462,9 @@ final class RightButtonLeftClickService: ObservableObject {
         event.setIntegerValueField(.mouseEventButtonNumber, value: target.buttonNumber)
         if let clickState {
             event.setIntegerValueField(.mouseEventClickState, value: clickState)
+        }
+        if input.button == .right, phase == .up {
+            DispatchQueue.main.async { [weak self] in self?.mouseRemap?.reapply() }
         }
         if shouldLog {
             Self.log.notice("remapped \(String(describing: input.button), privacy: .public) -> \(String(describing: target), privacy: .public)")
