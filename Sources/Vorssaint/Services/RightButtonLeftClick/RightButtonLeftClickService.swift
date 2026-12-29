@@ -46,7 +46,8 @@ final class RightButtonLeftClickService: ObservableObject {
     private var otherSenderIDs: Set<UInt64> = []
     private var isDraining = false
     private var restartAfterDrain = false
-    private var loggedRemaps = 0
+    /// The first presses of each button go to the log.
+    private var loggedRemaps: [RightButtonLeftClickSupport.PhysicalButton: Int] = [:]
 
     /// Main-thread-only lifecycle handles.
     private var tap: CFMachPort?
@@ -147,7 +148,7 @@ final class RightButtonLeftClickService: ObservableObject {
         lock.withLock {
             isDraining = false
             restartAfterDrain = false
-            loggedRemaps = 0
+            loggedRemaps = [:]
         }
         installObservers()
         startDeviceObservation()
@@ -307,6 +308,17 @@ final class RightButtonLeftClickService: ObservableObject {
         return refreshSenderIDs(unseenSenderID: senderID)
     }
 
+    /// Logi Options+ can take the wheel click from the mouse and post its own
+    /// middle click, which has no HID sender. It counts as the Lift's while a
+    /// Lift is connected.
+    private func isWheelClickFromLogiAgent(_ event: CGEvent) -> Bool {
+        guard let pid = pid_t(exactly: event.getIntegerValueField(.eventSourceUnixProcessID)), pid > 0,
+              lock.withLock({ !liftSenderIDs.isEmpty }) else { return false }
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return SideButtonScrollSupport.isAgent(executablePath: String(cString: path))
+    }
+
     // MARK: - Event tap callback (pointer thread)
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -355,7 +367,12 @@ final class RightButtonLeftClickService: ObservableObject {
         guard let input = RightButtonLeftClickSupport.input(for: type, buttonNumber: buttonNumber) else {
             return Unmanaged.passUnretained(event)
         }
-        guard isFromLogitechLift(event) else {
+        guard isFromLogitechLift(event)
+                || (input.button == .wheel && isWheelClickFromLogiAgent(event)) else {
+            if input.button == .wheel, input.phase == .down {
+                let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
+                Self.log.notice("wheel click left alone; sender \(HIDEventSender.senderID(of: event), privacy: .public), pid \(pid, privacy: .public)")
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -379,8 +396,9 @@ final class RightButtonLeftClickService: ObservableObject {
                 let finished = isDraining && !state.hasActiveRemaps
                 let restart = restartAfterDrain
                 var logThis = false
-                if case .remap(_, .down, _) = decision, loggedRemaps < 10 {
-                    loggedRemaps += 1
+                if case .remap(_, .down, _) = decision,
+                   loggedRemaps[input.button, default: 0] < 10 {
+                    loggedRemaps[input.button, default: 0] += 1
                     logThis = true
                 }
                 return (decision, finished, restart, logThis)
