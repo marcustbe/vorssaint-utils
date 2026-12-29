@@ -97,11 +97,18 @@ final class ExplainToolbar {
 
     /// The headless probe puts the bar below the desktop picture.
     static var probeLevel: NSWindow.Level?
-    private static let bottomGap: CGFloat = 28
+    /// Above the screen's bottom edge (or the Dock), as low as Wispr Flow's pill.
+    private static let bottomGap: CGFloat = 8
     private static let height: CGFloat = 48
     private static let inset: CGFloat = 6
-    /// Clear room around the bar in its window, for the rise as it fades in.
-    private static let margin: CGFloat = 12
+    /// Clear room around the bar in its window, for its shadow and the rise
+    /// as it fades in.
+    private static let margin: CGFloat = 24
+    /// One above Wispr Flow's pill, which rests in the same place.
+    private static var level: NSWindow.Level {
+        NSWindow.Level(rawValue: (probeLevel ?? .screenSaver).rawValue + 1)
+    }
+    private static var tooltipLevel: NSWindow.Level { NSWindow.Level(rawValue: level.rawValue + 1) }
 
     private static func bar(in window: NSRect) -> NSRect { window.insetBy(dx: margin, dy: margin) }
 
@@ -130,7 +137,7 @@ final class ExplainToolbar {
     func prepare() {
         resetModel()
         if panel == nil { panel = makePanel() }
-        tooltip.prepare(level: NSWindow.Level(rawValue: (Self.probeLevel ?? .screenSaver).rawValue + 1))
+        tooltip.prepare(level: Self.tooltipLevel)
     }
 
     private func resetModel() {
@@ -492,9 +499,11 @@ final class ExplainToolbar {
                              backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The system's window shadow comes with a black line around the shape;
+        // `PillShadow` draws a soft one without it.
+        panel.hasShadow = false
         // Above the pen's ink panels, so it still takes clicks while drawing.
-        panel.level = Self.probeLevel ?? .screenSaver
+        panel.level = Self.level
         panel.animationBehavior = .none
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -524,6 +533,9 @@ final class ExplainToolbar {
         background.autoresizingMask = [.width, .height]
         let container = NSView(frame: window)
         container.wantsLayer = true
+        let shadow = PillShadow(frame: window, inset: Self.margin)
+        shadow.autoresizingMask = [.width, .height]
+        container.addSubview(shadow)
         container.addSubview(background)
         panel.contentView = container
         panel.setContentSize(window.size)
@@ -540,7 +552,7 @@ final class ExplainToolbar {
         guard buttons.indices.contains(buttonIndex) else { return }
         let button = buttons[buttonIndex]
         guard let content = tip(for: button) else { return }
-        tooltip.prepare(level: NSWindow.Level(rawValue: (Self.probeLevel ?? .screenSaver).rawValue + 1))
+        tooltip.prepare(level: Self.tooltipLevel)
         tooltip.showImmediately(for: button, content: content, barFrame: frame)
     }
 
@@ -596,6 +608,55 @@ final class ExplainToolbar {
             }
             super.sendEvent(event)
         }
+    }
+}
+
+/// The soft shadow around the bar, only outside it: the glass would pick up
+/// anything drawn behind it.
+private final class PillShadow: NSView {
+    private let inset: CGFloat
+    /// Its own layer: AppKit clears a shadow set on a view's own one.
+    private let cast = CALayer()
+    private let outside = CAShapeLayer()
+
+    init(frame: NSRect, inset: CGFloat) {
+        self.inset = inset
+        super.init(frame: frame)
+        cast.shadowColor = NSColor.black.cgColor
+        cast.shadowOpacity = 0.22
+        cast.shadowRadius = 8
+        cast.shadowOffset = CGSize(width: 0, height: -3)
+        outside.fillRule = .evenOdd
+        cast.mask = outside
+        wantsLayer = true
+        layer?.addSublayer(cast)
+        shape()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        shape()
+    }
+
+    private func shape() {
+        let bar = bounds.insetBy(dx: inset, dy: inset)
+        guard bar.width >= bar.height, bar.height > 0 else { return }
+        let pill = CGPath(roundedRect: bar, cornerWidth: bar.height / 2, cornerHeight: bar.height / 2, transform: nil)
+        let around = CGMutablePath()
+        around.addRect(bounds)
+        around.addPath(pill)
+        // At once, in step with the bar as its width eases.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cast.frame = bounds
+        cast.shadowPath = pill
+        outside.frame = bounds
+        outside.path = around
+        CATransaction.commit()
     }
 }
 
@@ -1013,7 +1074,8 @@ private final class PillTooltip {
                                  backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // No system shadow: its black line, as on the bar.
+        panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.level = level
         panel.animationBehavior = .none
