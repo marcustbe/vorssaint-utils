@@ -175,6 +175,49 @@ final class ExplainOutputMute {
         systemDevice(kAudioHardwarePropertyDefaultOutputDevice).map(isBluetooth) ?? false
     }
 
+    /// Reported CoreAudio output latency (device + stream + safety + buffer) of
+    /// the default output device, e.g. ~170 ms on AirPods Pro vs ~12 ms wired.
+    nonisolated static var outputLatency: TimeInterval {
+        guard let device = systemDevice(kAudioHardwarePropertyDefaultOutputDevice),
+              let rate = sampleRate(of: device), rate > 0 else { return 0 }
+        let devLat = propertyUInt32(device, kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput) ?? 0
+        let safety = propertyUInt32(device, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyScopeOutput) ?? 0
+        let buffer = propertyUInt32(device, kAudioDevicePropertyBufferFrameSize, kAudioDevicePropertyScopeOutput) ?? 0
+        var streamLat: UInt32 = 0
+        var streamsAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(device, &streamsAddress, 0, nil, &size) == noErr,
+           size >= UInt32(MemoryLayout<AudioStreamID>.size) {
+            var streams = [AudioStreamID](repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.size)
+            if AudioObjectGetPropertyData(device, &streamsAddress, 0, nil, &size, &streams) == noErr,
+               let first = streams.first {
+                streamLat = propertyUInt32(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal) ?? 0
+            }
+        }
+        let seconds = Double(devLat + streamLat + safety + buffer) / rate
+        return min(max(seconds, 0), 0.5)
+    }
+
+    nonisolated private static func propertyUInt32(
+        _ object: AudioObjectID,
+        _ selector: AudioObjectPropertySelector,
+        _ scope: AudioObjectPropertyScope
+    ) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: scope,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
     nonisolated private static func globalAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
@@ -231,7 +274,7 @@ final class ExplainOutputMute {
         ExplainMic.Kind(transportType: ExplainMicrophone.transportType(of: device)) == .bluetooth
     }
 
-    private static func sampleRate(of device: AudioDeviceID) -> Double? {
+    nonisolated private static func sampleRate(of device: AudioDeviceID) -> Double? {
         var address = globalAddress(kAudioDevicePropertyNominalSampleRate)
         var rate = Float64(0)
         var size = UInt32(MemoryLayout<Float64>.size)

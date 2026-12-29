@@ -3,11 +3,13 @@
 
 import AppKit
 
-/// Draw on the screen while Explain records: hold the pen key (Option unless
-/// changed in Settings › Capture) and drag. The
-/// lines show in the recorded frames (a frame is taken just after each
-/// stroke) and fade a few seconds later. Without Option every click goes
-/// to the app underneath as usual.
+/// Draw on the screen while Explain records: toggle with `⇧D` (or the bar's pen
+/// button), or hold the pen key (Option unless changed in Settings › Capture)
+/// and drag. The lines show in the recorded frames (a frame is taken just after
+/// each stroke) and fade a few seconds later. Lines drawn
+/// with Shift down stick until Shift is let go, which clears every line; see
+/// `ExplainInk`. Without the pen active every click goes to the app underneath
+/// as usual.
 ///
 /// The ink panels never take the mouse: while the pen is on, an event tap
 /// takes only left-button presses and drags (and draws them), so a
@@ -15,17 +17,17 @@ import AppKit
 /// Accessibility grant the tap can't be made and the panels take the mouse
 /// instead, scroll wheel included.
 ///
-/// `⇧D` turns the pen on and off (`ExplainPenKeyTap`, on its own thread),
-/// except while he is typing in a text box, where it just types a "D".
+/// `⇧D` turns the pen on and off and `⇧S` pauses/resumes (`ExplainPenKeyTap`,
+/// on its own thread), except while typing in a text box.
 @MainActor
 final class ExplainPen {
     static let inkColor = ExplainPointerHalo.ringColor
-    /// How long a finished stroke stays before it fades.
-    private static let holdTime: TimeInterval = 3
-    private static let fadeTime: TimeInterval = 0.5
 
-    /// Called just after a stroke ends, with where it ended (global, top-left origin).
-    var onStroke: ((CGPoint) -> Void)?
+    /// Called just after a stroke ends, with where it ended (global, top-left
+    /// origin) and whether lines were cleared since the stroke before it.
+    var onStroke: ((CGPoint, Bool) -> Void)?
+    /// Letting go of Shift cleared lines since the last stroke's picture.
+    private var inkCleared = false
     /// Called when holding Option turns drawing on or off.
     var onArmed: ((Bool) -> Void)?
 
@@ -55,9 +57,15 @@ final class ExplainPen {
 
     /// `⇧D`: called to turn the pen on or off.
     var onToggleKey: (() -> Void)?
+    /// `⇧S`: called to pause or resume recording.
+    var onPauseKey: (() -> Void)?
     /// Whether ⇧D turns the pen on and off (off while paused).
     var toggleKeyEnabled = false {
         didSet { keyTap?.setEnabled(toggleKeyEnabled) }
+    }
+    /// Whether ⇧S pauses or resumes recording (stays on while paused).
+    var pauseKeyEnabled = false {
+        didSet { keyTap?.setPauseEnabled(pauseKeyEnabled) }
     }
     private var keyTap: ExplainPenKeyTap?
     /// Whether the front app's caret is in a text box, so ⇧D can type there.
@@ -85,15 +93,20 @@ final class ExplainPen {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let view = InkView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.onStrokeEnded = { [weak self] in self?.strokeEnded() }
+            view.onCleared = { [weak self] in self?.inkCleared = true }
             panel.contentView = view
             panel.setFrame(screen.frame, display: false)
             panel.orderFrontRegardless()
             panels.append(panel)
         }
         startTap()
-        let keys = ExplainPenKeyTap { [weak self] in self?.onToggleKey?() }
+        let keys = ExplainPenKeyTap(
+            onToggle: { [weak self] in self?.onToggleKey?() },
+            onPause: { [weak self] in self?.onPauseKey?() }
+        )
         if keys.start() {
             keys.setEnabled(toggleKeyEnabled)
+            keys.setPauseEnabled(pauseKeyEnabled)
             keyTap = keys
         }
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
@@ -119,7 +132,10 @@ final class ExplainPen {
         keyTap?.stop()
         keyTap = nil
         toggleKeyEnabled = false
+        pauseKeyEnabled = false
         stopTap()
+        clearAllInk()
+        inkCleared = false
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         if armed { onArmed?(false) }
@@ -127,11 +143,22 @@ final class ExplainPen {
         isLatched = false
     }
 
-    /// The pen key alone (no other modifier) turns the pen on. A stroke
-    /// already under way finishes even if it is let go.
+    private func clearAllInk() {
+        for panel in panels {
+            (panel.contentView as? InkView)?.clear()
+        }
+    }
+
+    /// The pen key alone, or with Shift (lines that stick), turns the pen on.
+    /// A stroke already under way finishes even if it is let go.
+    /// Letting go of Shift clears the lines if any of them stuck.
     private func checkModifier() {
         let flags = NSEvent.modifierFlags.intersection([.option, .command, .control, .shift])
-        let wantsPen = isLatched || (penKey.map { flags == $0 } ?? false)
+        if !flags.contains(.shift) {
+            let views = panels.compactMap { $0.contentView as? InkView }
+            if views.contains(where: \.hasStuckInk) { views.forEach { $0.letGo() } }
+        }
+        let wantsPen = isLatched || (penKey.map { flags.subtracting(.shift) == $0 } ?? false)
         let drawing = panels.contains { ($0.contentView as? InkView)?.isDrawing == true }
         let shouldArm = wantsPen || drawing
         guard shouldArm != armed else { return }
@@ -150,7 +177,9 @@ final class ExplainPen {
             guard let info else { return Unmanaged.passUnretained(event) }
             let pen = Unmanaged<ExplainPen>.fromOpaque(info).takeUnretainedValue()
             // The tap's source is on the main run loop.
-            let swallow = MainActor.assumeIsolated { pen.handleTap(type: type, location: event.location) }
+            let swallow = MainActor.assumeIsolated { 
+                pen.handleTap(type: type, location: event.location, shift: event.flags.contains(.maskShift))
+            }
             return swallow ? nil : Unmanaged.passUnretained(event)
         }
         guard let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
@@ -175,7 +204,7 @@ final class ExplainPen {
 
     /// Draws left-button strokes while armed; true swallows the event.
     /// `location` is global with a top-left origin, like every CGEvent.
-    func handleTap(type: CGEventType, location: CGPoint) -> Bool {
+    func handleTap(type: CGEventType, location: CGPoint, shift: Bool = false) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -191,7 +220,7 @@ final class ExplainPen {
                   let panel = panels.first(where: { $0.frame.contains(point) }),
                   let view = panel.contentView as? InkView else { return false }
             strokeView = view
-            view.beginStroke(at: view.convert(panel.convertPoint(fromScreen: point), from: nil))
+            view.beginStroke(at: view.convert(panel.convertPoint(fromScreen: point), from: nil), sticks: shift)
             checkModifier()
             return true
         case .leftMouseDragged, .leftMouseUp:
@@ -199,11 +228,11 @@ final class ExplainPen {
             let point = view.convert(panel.convertPoint(fromScreen: Self.cocoaPoint(location)), from: nil)
             if type == .leftMouseUp {
                 strokeView = nil
-                view.extendStroke(to: point)
+                view.extendStroke(to: point, sticks: shift)
                 view.endStroke()
                 checkModifier()
             } else {
-                view.extendStroke(to: point)
+                view.extendStroke(to: point, sticks: shift)
             }
             return true
         default:
@@ -237,7 +266,10 @@ final class ExplainPen {
         let point = CGEvent(source: nil)?.location ?? .zero
         // Let the window server put the last of the line on screen first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.onStroke?(point)
+            guard let self else { return }
+            let cleared = self.inkCleared
+            self.inkCleared = false
+            self.onStroke?(point, cleared)
         }
     }
 
@@ -250,10 +282,13 @@ final class ExplainPen {
     private final class InkView: NSView {
         struct Stroke {
             var points: [NSPoint]
-            var ended: Date?
+            var ink = ExplainInk()
         }
 
         var onStrokeEnded: (() -> Void)?
+        /// Lines started to go because Shift was let go.
+        var onCleared: (() -> Void)?
+        var hasStuckInk: Bool { strokes.contains { $0.ink.isStuck } }
         private(set) var isDrawing = false
         private var strokes: [Stroke] = []
         private var fadeTimer: Timer?
@@ -262,40 +297,50 @@ final class ExplainPen {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
-            beginStroke(at: convert(event.locationInWindow, from: nil))
+            beginStroke(at: convert(event.locationInWindow, from: nil),
+                        sticks: event.modifierFlags.contains(.shift))
         }
 
         override func mouseDragged(with event: NSEvent) {
-            extendStroke(to: convert(event.locationInWindow, from: nil))
+            extendStroke(to: convert(event.locationInWindow, from: nil),
+                        sticks: event.modifierFlags.contains(.shift))
         }
 
         override func mouseUp(with event: NSEvent) {
             endStroke()
         }
 
-        func beginStroke(at point: NSPoint) {
+        func beginStroke(at point: NSPoint, sticks: Bool) {
             isDrawing = true
-            strokes.append(Stroke(points: [point]))
+            strokes.append(Stroke(points: [point], ink: ExplainInk(sticks: sticks)))
             needsDisplay = true
         }
 
-        func extendStroke(to point: NSPoint) {
+        func extendStroke(to point: NSPoint, sticks: Bool) {
             guard isDrawing, !strokes.isEmpty else { return }
             strokes[strokes.count - 1].points.append(point)
+            if sticks { strokes[strokes.count - 1].ink.stick() }
             needsDisplay = true
         }
 
         func endStroke() {
             guard isDrawing, !strokes.isEmpty else { return }
             isDrawing = false
-            strokes[strokes.count - 1].ended = Date()
+            strokes[strokes.count - 1].ink.ended = ProcessInfo.processInfo.systemUptime
             needsDisplay = true
             startFading()
             onStrokeEnded?()
         }
 
+        /// Shift was let go: every line goes.
+        func letGo() {
+            let now = ProcessInfo.processInfo.systemUptime
+            for index in strokes.indices { strokes[index].ink.letGo(at: now) }
+            startFading()
+        }
+
         private func startFading() {
-            guard fadeTimer == nil else { return }
+            guard fadeTimer == nil, strokes.contains(where: { $0.ink.fadeStart != nil }) else { return }
             let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
@@ -304,26 +349,30 @@ final class ExplainPen {
         }
 
         private func tick() {
-            let now = Date()
-            strokes.removeAll { stroke in
-                guard let ended = stroke.ended else { return false }
-                return now.timeIntervalSince(ended) > ExplainPen.holdTime + ExplainPen.fadeTime
-            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if strokes.contains(where: { $0.ink.alpha(at: now) < 1 }) { needsDisplay = true }
+            if strokes.contains(where: { $0.ink.isLetGo && $0.ink.alpha(at: now) < 1 }) { onCleared?() }
+            strokes.removeAll { $0.ink.alpha(at: now) <= 0 }
+            if !strokes.contains(where: { $0.ink.fadeStart != nil }) { stopFading() }
+        }
+
+        private func stopFading() {
+            fadeTimer?.invalidate()
+            fadeTimer = nil
+        }
+
+        func clear() {
+            isDrawing = false
+            stopFading()
+            guard !strokes.isEmpty else { return }
+            strokes.removeAll()
             needsDisplay = true
-            if strokes.isEmpty {
-                fadeTimer?.invalidate()
-                fadeTimer = nil
-            }
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            let now = Date()
+            let now = ProcessInfo.processInfo.systemUptime
             for stroke in strokes {
-                var alpha: CGFloat = 1
-                if let ended = stroke.ended {
-                    let fading = now.timeIntervalSince(ended) - ExplainPen.holdTime
-                    if fading > 0 { alpha = max(0, 1 - CGFloat(fading / ExplainPen.fadeTime)) }
-                }
+                let alpha = CGFloat(stroke.ink.alpha(at: now))
                 guard alpha > 0, let first = stroke.points.first else { continue }
                 let path = NSBezierPath()
                 path.lineCapStyle = .round

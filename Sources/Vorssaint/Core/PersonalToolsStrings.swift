@@ -141,6 +141,6 @@ enum CaptureStrings {
     static let shutterSound = "Play the shutter sound"
     static let explainLanguage = "Explain speech"
     static let explainPenKey = "Draw while holding"
-    static let explainPenToggleCaption = "\(ExplainPenKey.toggleShortcut) toggles the pen and \(ExplainPenKey.pauseShortcut) pauses or resumes while recording."
+    static let explainPenToggleCaption = "\(ExplainPenKey.toggleShortcut) toggles the pen and \(ExplainPenKey.pauseShortcut) pauses or resumes while recording. Drawings fade after a few seconds; hold ⇧ while you draw to keep them until you let go."
     static let explainMutesSound = "Mute sound while Explain records"
 }

@@ -3,24 +3,28 @@
 
 import AppKit
 
-/// Takes `⇧D` for the Explain pen. It runs on its own thread, not the main
-/// one: while the main thread is busy (frames, speech) a main-thread tap is
-/// late or gets switched off by macOS, and then ⇧D reaches the app in front
-/// and types there.
+/// Takes `⇧D` (pen) and `⇧S` (pause/resume) while Explain records. Runs on its
+/// own thread, not the main one: while the main thread is busy (frames, speech)
+/// a main-thread tap is late or gets switched off by macOS, and then the key
+/// reaches the app in front and types there.
 final class ExplainPenKeyTap: @unchecked Sendable {
     /// Called on the main thread when ⇧D turns the pen on or off.
     private let onToggle: @MainActor () -> Void
+    /// Called on the main thread when ⇧S pauses or resumes recording.
+    private let onPause: @MainActor () -> Void
     private let lock = NSLock()
-    private var enabled = false
+    private var penEnabled = false
+    private var pauseEnabled = false
     private var textBoxFocused = false
     private var lastTyped: TimeInterval = -.infinity
-    /// Whether the last ⇧D press was taken, so its key repeats go the same way.
-    private var tookLastToggle = false
+    /// The key code of the last shortcut press taken, so its key repeats are swallowed too.
+    private var tookLastCode: Int64?
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
 
-    init(onToggle: @escaping @MainActor () -> Void) {
+    init(onToggle: @escaping @MainActor () -> Void, onPause: @escaping @MainActor () -> Void = {}) {
         self.onToggle = onToggle
+        self.onPause = onPause
     }
 
     /// Starts the tap; false without the Accessibility grant.
@@ -52,7 +56,7 @@ final class ExplainPenKeyTap: @unchecked Sendable {
             CFRunLoopRun()
             CFRunLoopRemoveSource(loop, source, .commonModes)
         }
-        thread.name = "Explain pen key"
+        thread.name = "Explain keys"
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()
@@ -61,7 +65,7 @@ final class ExplainPenKeyTap: @unchecked Sendable {
 
     func stop() {
         let (tap, loop) = lock.withLock {
-            defer { self.tap = nil; self.runLoop = nil; enabled = false }
+            defer { self.tap = nil; self.runLoop = nil; penEnabled = false; pauseEnabled = false }
             return (self.tap, self.runLoop)
         }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
@@ -69,11 +73,14 @@ final class ExplainPenKeyTap: @unchecked Sendable {
     }
 
     /// Off while paused: then ⇧D is an ordinary key.
-    func setEnabled(_ value: Bool) { lock.withLock { enabled = value } }
+    func setEnabled(_ value: Bool) { lock.withLock { penEnabled = value } }
+
+    /// Stays on while paused so ⇧S can resume.
+    func setPauseEnabled(_ value: Bool) { lock.withLock { pauseEnabled = value } }
 
     func setTextBoxFocused(_ value: Bool) { lock.withLock { textBoxFocused = value } }
 
-    private enum Outcome { case pass, swallow, toggle }
+    private enum Outcome { case pass, swallow, toggle, pause }
 
     /// True swallows the key.
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
@@ -90,13 +97,16 @@ final class ExplainPenKeyTap: @unchecked Sendable {
             let typing = ExplainPenKey.isTyping(textBoxFocused: textBoxFocused, sinceLastKey: now - lastTyped)
             switch ExplainPenKey.action(code: code, flags: flags, isRepeat: isRepeat, typing: typing) {
             case .toggle:
-                tookLastToggle = enabled
-                if enabled { return .toggle }
-            // Holding ⇧D doesn't flicker the pen.
+                tookLastCode = penEnabled ? code : nil
+                if penEnabled { return .toggle }
+            case .pause:
+                tookLastCode = pauseEnabled ? code : nil
+                if pauseEnabled { return .pause }
+            // Holding ⇧D or ⇧S doesn't flicker.
             case .repeatLast:
-                if tookLastToggle { return .swallow }
+                if tookLastCode == code { return .swallow }
             case .pass:
-                break
+                tookLastCode = nil
             }
             if ExplainPenKey.countsAsTyping(flags: flags) { lastTyped = now }
             return .pass
@@ -106,6 +116,9 @@ final class ExplainPenKeyTap: @unchecked Sendable {
         case .swallow: return true
         case .toggle:
             DispatchQueue.main.async { [onToggle] in MainActor.assumeIsolated { onToggle() } }
+            return true
+        case .pause:
+            DispatchQueue.main.async { [onPause] in MainActor.assumeIsolated { onPause() } }
             return true
         }
     }

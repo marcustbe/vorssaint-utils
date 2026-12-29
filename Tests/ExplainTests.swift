@@ -14,6 +14,48 @@ enum ExplainTests {
         [UInt8](repeating: value, count: ExplainSupport.signatureSize.width * ExplainSupport.signatureSize.height)
     }
 
+    static func highlights(_ suite: TestSuite) {
+        func frame(_ time: Double, click: Bool = false, since: Double? = nil) -> Frame {
+            Frame(time: time, pointer: CGPoint(x: 100, y: 100), isClick: click, signature: screen(40),
+                  selecting: since.map { .init(since: $0, from: CGPoint(x: 10, y: 100)) })
+        }
+        // A triple click (its double click caught too), a window dragged with
+        // that text still selected, then a drag over other text.
+        let raw = [frame(1, click: true), frame(1.2, click: true), frame(1.5, since: 1), frame(1.7, since: 1),
+                   frame(5, click: true), frame(6, since: 5), frame(9, click: true), frame(10, since: 9)]
+        let read = ExplainSupport.withHighlights(raw, texts: [2: "line", 3: "My favorite line", 5: "My favorite line", 7: "Other"])
+        suite.expect(read.map(\.highlight) == [nil, nil, "line", "My favorite line", nil, nil, nil, "Other"],
+                     "an old selection seen in another drag isn't a new highlight")
+        suite.expect(ExplainSupport.telling(read, segments: []) == [3, 4, 7],
+                     "a highlight's picture stands for the clicks that made it")
+        let clicks = [1.0, 1.2, 5, 9].map { ExplainSupport.ClickTarget(time: $0, description: "image", app: "Aside") }
+        suite.expect(ExplainSupport.clicks(clicks, outsideHighlightsIn: read).map(\.time) == [5],
+                     "clicks that selected text get no line of their own")
+        suite.expect(ExplainSupport.wantsNearby(read[4], clicks: clicks) && !ExplainSupport.wantsNearby(read[3], clicks: [])
+                     && !ExplainSupport.wantsNearby(read[4], clicks: [.init(time: 5, description: "button “Send”", app: nil)]),
+                     "only a click without a name needs the text around it")
+
+        var shown = [read[3], read[4], frame(12)]
+        shown[1].nearby = "So here's how Linus thinks about it:"
+        shown[2].nearby = "The last job"
+        let text = ExplainSupport.markdown(entries: [.frame(index: 0), .frame(index: 1), .frame(index: 2)], frames: shown,
+                                           duration: 13, framePath: { "/x/\($0).jpg" }, noSpeechNote: nil, clicks: clicks)
+        suite.expect(text.contains("![1, 0:01 highlight](/x/0.jpg)\nHighlighted: “My favorite line”")
+                     && text.contains("![2, 0:05 click](/x/1.jpg)\nClicked near: “So here's how Linus thinks about it:”")
+                     && text.contains("Pointer near: “The last job”") && !text.contains("Clicked: image"),
+                     "highlights and lines at the pointer are written out")
+        suite.expect(text.contains(ExplainSupport.highlightHeader) && text.contains(ExplainSupport.nearbyHeader),
+                     "and explained at the top")
+
+        suite.expect(ExplainSupport.selectedText(" a\u{200B}\n b ") == "a b" && ExplainSupport.selectedText("\u{200B}\n") == nil,
+                     "an editor's invisible characters aren't a selection")
+        suite.expect((ExplainSupport.selectedText(String(repeating: "word ", count: 500)) ?? "").count < 600,
+                     "a long selection keeps its start and end")
+        let selections = [ExplainSupport.Selection(time: 1.71, text: "reported")]
+        suite.expect(ExplainSupport.selection(for: raw[3], in: selections) == "reported"
+                     && ExplainSupport.selection(for: raw[0], in: selections) == nil, "a selection finds its picture")
+    }
+
     static func newChat(_ suite: TestSuite) {
         func silent(_ until: TimeInterval) -> Int {
             ExplainSupport.silentSamples(count: 2_400, rate: 24_000, endingAt: 10, silentUntil: until)
@@ -184,6 +226,17 @@ enum ExplainTests {
         suite.expect(browsing == [.init(time: 0, place: .init(app: "Aside", window: "Home / X", url: "https://x.com/home"))],
                      "one page is one place")
 
+        // Two documents with one title: the missing address stays missing.
+        let script = "https://docs.google.com/document/d/"
+        func place(_ time: Double, _ url: String?) -> ExplainSupport.PlaceChange {
+            .init(time: time, place: .init(app: "Aside", window: "Script - Google Docs", url: url))
+        }
+        suite.expect(ExplainSupport.tidied([place(0, nil), place(1, script + "a/edit"), place(2, script + "b/edit")])
+            .first?.place.url == nil, "an address isn't guessed between two pages with one title")
+        suite.expect(ExplainSupport.tidied([place(0, nil), place(1, script + "a/edit?tab=t.0"), place(2, script + "a/edit?tab=t.1")])
+            .first?.place.url == script + "a/edit?tab=t.0", "one document's tabs are one document")
+        highlights(suite)
+
         // Capped.
         var many: [Frame] = []
         for index in 0..<200 {
@@ -295,6 +348,36 @@ enum ExplainTests {
                      && ExplainSupport.notesHeader(apps: ["Timeline"]).contains("“Timeline:” lines are what Timeline noted")
                      && !markdown.contains("noted at that moment"),
                      "the header explains app notes only when there are some")
+        // Explain pause/resume markers sit between speech before and after the pause.
+        let pauseEvents = [
+            ExplainSupport.PauseEvent(time: 2.0, duration: 18.4),
+            ExplainSupport.PauseEvent(time: 4.9, duration: nil),
+        ]
+        let pauseEntries = ExplainSupport.withPauses(
+            ExplainSupport.entries(frames: still, segments: sentences),
+            frames: still, pauses: pauseEvents)
+        let pauseText = ExplainSupport.markdown(entries: pauseEntries, frames: still, duration: 5,
+                                                framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(pauseText.contains("![1, 0:01 pointing](/x/2.jpg)\n\nExplain: paused recording for 18s, then resumed\n\n[0:04] Fix it?"),
+                     "a pause sits between what was said before and after (\(pauseText))")
+        suite.expect(pauseText.contains("Explain: paused recording\n") && pauseText.contains(ExplainSupport.pauseHeader)
+                     && !markdown.contains(ExplainSupport.pauseHeader),
+                     "an unresumed pause is noted and the header explains pauses only when present")
+        suite.expect(ExplainSupport.pauseDuration(0.2) == "1s" && ExplainSupport.pauseDuration(60) == "1m"
+                     && ExplainSupport.pauseDuration(75) == "1m 15s",
+                     "pause durations format cleanly")
+        // Speech starting right on resume (even with tiny timestamp jitter) goes after the pause.
+        let spliceSegments: [ExplainSupport.Segment] = [
+            .init(start: 0.0, end: 1.8, text: "Before pause."),
+            .init(start: 1.98, end: 3.5, text: "After resume."),
+        ]
+        let spliceEntries = ExplainSupport.withPauses(
+            ExplainSupport.entries(frames: [], segments: spliceSegments),
+            frames: [], pauses: [.init(time: 2.0, duration: 12)])
+        let spliceText = ExplainSupport.markdown(entries: spliceEntries, frames: [], duration: 4,
+                                                 framePath: { _ in "" }, noSpeechNote: nil)
+        suite.expect(spliceText.contains("[0:00] Before pause.\n\nExplain: paused recording for 12s, then resumed\n\n[0:01] After resume."),
+                     "speech starting right on resume lands after the pause line (\(spliceText))")
         suite.expect(!ExplainSupport.folderName(for: Date()).contains(" "), "folder names have no spaces")
         suite.expect(ExplainSupport.frameFileName(index: 3, time: 75.4) == "03-1.15.jpg", "frame files sort by number")
         suite.expect(ExplainSupport.recordingFileName(folder: "2026-11-27_14.32.05") == "recording-2026-11-27_14.32.05.md", "the recording file is named after the take's date and time")
@@ -303,11 +386,23 @@ enum ExplainTests {
                      "the pen key falls back to Option")
         suite.expect(ExplainPenKey.off.flags == nil && ExplainPenKey.control.flags == .control,
                      "Off has no pen key; the others hold their own modifier")
+        suite.expect(ExplainPenKey.option.symbol == "⌥" && ExplainPenKey.off.symbol == nil,
+                     "pen key exposes its short modifier symbol")
         let d = ExplainPenKey.toggleKeyCode
+        let s = ExplainPenKey.pauseKeyCode
         let action = { (code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) in
             ExplainPenKey.action(code: code, flags: flags, isRepeat: isRepeat, typing: typing)
         }
         suite.expect(action(d, .maskShift, false, false) == .toggle, "Shift+D turns the pen on and off")
+        suite.expect(action(s, .maskShift, false, false) == .pause, "Shift+S pauses and resumes recording")
+        suite.expect(action(s, [], false, false) == .pass, "plain S is an ordinary key")
+        suite.expect(action(s, [.maskShift, .maskAlphaShift], false, false) == .pause, "Caps Lock doesn't stop Shift+S")
+        suite.expect(action(s, .maskShift, true, false) == .repeatLast, "a held Shift+S doesn't flicker pause")
+        suite.expect(action(s, [.maskShift, .maskCommand], false, false) == .pass
+                     && action(s, [.maskShift, .maskAlternate], false, false) == .pass
+                     && action(s, [.maskShift, .maskControl], false, false) == .pass
+                     && action(s, .maskCommand, false, false) == .pass, "Shift+S with another modifier is an ordinary key")
+        suite.expect(action(s, .maskShift, false, true) == .pass, "Shift+S types while typing in a text box")
         suite.expect(action(d, [], false, false) == .pass, "plain D is an ordinary key, so typing a d doesn't draw")
         suite.expect(action(d, [.maskShift, .maskAlphaShift], false, false) == .toggle, "Caps Lock doesn't stop Shift+D")
         suite.expect(action(d, .maskAlphaShift, false, false) == .pass, "Caps Lock alone isn't Shift")
@@ -327,6 +422,38 @@ enum ExplainTests {
                      "typing outside a text box doesn't take Shift+D")
         suite.expect(ExplainPenKey.countsAsTyping(flags: .maskShift) && !ExplainPenKey.countsAsTyping(flags: .maskCommand)
                      && !ExplainPenKey.countsAsTyping(flags: .maskControl), "⌘ and ⌃ shortcuts aren't typing")
+
+        // Pen lines fade; with Shift they stick until the pen goes off.
+        var plain = ExplainInk()
+        suite.expect(plain.alpha(at: 99) == 1, "a line being drawn doesn't fade")
+        plain.ended = 10
+        suite.expect(plain.alpha(at: 12.9) == 1 && plain.alpha(at: 13.25) == 0.5 && plain.alpha(at: 13.6) == 0,
+                     "a plain line fades 3 s after it is drawn")
+        var stuck = ExplainInk(sticks: true)
+        stuck.ended = 10
+        suite.expect(stuck.isStuck && stuck.alpha(at: 500) == 1, "a line drawn with Shift sticks")
+        var early = stuck
+        early.letGo(at: 10.1)
+        suite.expect(early.fadeStart == 10.3, "letting go of Shift waits for the stroke's picture")
+        stuck.letGo(at: 60)
+        suite.expect(!stuck.isStuck && stuck.fadeStart == 60 && stuck.alpha(at: 60.3) == 0,
+                     "it goes when Shift is let go")
+        plain.letGo(at: 11)
+        suite.expect(plain.fadeStart == 11, "letting go of Shift takes the plain lines too")
+        var again = ExplainInk(sticks: true)
+        again.letGo(at: 5)
+        again.stick()
+        again.ended = 6
+        suite.expect(again.isStuck && again.fadeStart == nil, "Shift pressed again during the stroke sticks")
+
+        // Two strokes 1 s apart share a picture, unless the first was cleared in between.
+        var strokes = [1.0, 2.0].map {
+            ExplainSupport.Frame(time: $0, pointer: .zero, isClick: false,
+                                 signature: screen(40), isDrawing: true)
+        }
+        suite.expect(ExplainSupport.telling(strokes, segments: []) == [1], "quick strokes share the last picture")
+        strokes[1].inkCleared = true
+        suite.expect(ExplainSupport.telling(strokes, segments: []) == [0, 1], "a cleared stroke keeps its own picture")
 
         // The recording bar follows the pointer to another screen.
         let laptop = CGRect(x: 0, y: 0, width: 1500, height: 900)

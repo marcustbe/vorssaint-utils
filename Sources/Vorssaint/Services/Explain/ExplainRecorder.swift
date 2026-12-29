@@ -48,7 +48,7 @@ final class ExplainRecorder {
     /// Mutes the sound output while recording (Settings › Capture).
     private let outputMute = ExplainOutputMute()
     let toolbar = ExplainToolbar()
-    private let sounds = ExplainSounds()
+    private let sounds = ExplainSounds.shared
     /// When the start tick can't be heard any more (uptime); nil until known.
     private var quietAt: TimeInterval?
     private var clock: ExplainClock?
@@ -74,6 +74,10 @@ final class ExplainRecorder {
     private var colorPicks: [ExplainSupport.ColorPick] = []
     /// Lines other apps added during this take (`ExplainBridge`).
     private var appNotes: [ExplainSupport.AppNote] = []
+    /// Moments Explain recording itself was paused and resumed.
+    private var pauseEvents: [ExplainSupport.PauseEvent] = []
+    /// Wall-clock uptime when the current pause began.
+    private var pausedAtUptime: TimeInterval?
     private var startDate = Date()
     private var isRecovering = false
 
@@ -196,19 +200,17 @@ final class ExplainRecorder {
             return
         }
         workFolder = work
-        quietAt = nil
-        sounds.play(.start) { [weak self] time in
-            guard let self else { return }
-            self.quietAt = time
-            self.audio?.setSilentUntil(time)
-            if self.state == .recording { self.muteWhenQuiet() }
+        toolbar.prepare()
+        playStartSound { [weak self] in
+            guard let self, self.workFolder == work,
+                  self.state == .starting || self.state == .recording else { return }
+            self.toolbar.show(resetting: false)
         }
-        toolbar.show()
         ExplainGhost.refreshProjects()
 
         let feed = ExplainScreenFeed()
         self.feed = feed
-        let excluded = [toolbar.windowNumber].compactMap { $0 }
+        let excluded = toolbar.windowNumbers
         Task { @MainActor in
             do {
                 try await feed.start(excludingWindowNumbers: excluded)
@@ -254,6 +256,8 @@ final class ExplainRecorder {
         toolbar.model.micWarning = nil
         colorPicks = []
         appNotes = []
+        pauseEvents = []
+        pausedAtUptime = nil
         let journal = try? ExplainJournal.Writer(
             folder: work, session: .init(started: startDate, language: language.rawValue, voice: voiceName))
         if journal == nil { NSLog("Vorssaint Explain: couldn’t start the crash journal in %@", work.path) }
@@ -262,8 +266,8 @@ final class ExplainRecorder {
         let sampler = ExplainFrameSampler(feed: feed, folder: work, clock: clock, journal: journal)
         sampler.start()
         self.sampler = sampler
-        pen.onStroke = { point in
-            sampler.drawing(at: point, uptime: ProcessInfo.processInfo.systemUptime)
+        pen.onStroke = { point, inkCleared in
+            sampler.drawing(at: point, uptime: ProcessInfo.processInfo.systemUptime, inkCleared: inkCleared)
         }
         pen.onArmed = { [weak self] armed in self?.toolbar.model.isPenOn = armed }
         pen.passesThrough = { [weak self] point in self?.toolbar.frame?.contains(point) == true }
@@ -271,19 +275,40 @@ final class ExplainRecorder {
             guard let self, self.state == .recording, self.clock?.isPaused == false else { return }
             self.handle(.pen)
         }
+        pen.onPauseKey = { [weak self] in
+            guard let self, self.state == .recording else { return }
+            self.handle(.pause)
+        }
         pen.show()
         pen.toggleKeyEnabled = true
+        pen.pauseKeyEnabled = true
         toolbar.model.canDraw = pen.isAvailable
         let context = ExplainContextTracker(clock: clock)
         context.journal = journal
         context.start()
         self.context = context
         // Mouse-only global monitors need no Accessibility grant.
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [pen] event in
+        var press: (point: CGPoint, uptime: TimeInterval)?
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp]) { [pen] event in
             // A pen stroke, not a click in the app.
             if event.type == .leftMouseDown, pen.isArmed { return }
             let point = CGEvent(source: nil)?.location ?? .zero
             let uptime = ProcessInfo.processInfo.systemUptime
+            if event.type == .leftMouseUp {
+                // A drag or a double click may have selected text: one more
+                // picture, once the highlight is drawn.
+                guard let from = press, !pen.isArmed,
+                      event.clickCount >= 2 || hypot(point.x - from.point.x, point.y - from.point.y) > 6 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    let uptime = ProcessInfo.processInfo.systemUptime
+                    sampler.selected(from: from.point, since: from.uptime, to: point, uptime: uptime)
+                    context.selection(uptime: uptime)
+                }
+                return
+            }
+            // A double click starts at its first click.
+            if event.type == .leftMouseDown, event.clickCount < 2 || press == nil { press = (point, uptime) }
             sampler.click(at: point, uptime: uptime)
             context.click(at: point, uptime: uptime)
         }
@@ -395,12 +420,25 @@ final class ExplainRecorder {
         guard let clock, clock.isPaused != paused else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if paused {
+            let recordingTime = clock.elapsed(at: now)
             clock.pause(at: now)
+            pausedAtUptime = now
+            pauseEvents.append(.init(time: recordingTime, duration: nil))
+            journal?.pause(at: recordingTime)
             audio?.pause()
             pen.isLatched = false
             pen.toggleKeyEnabled = false
         } else {
+            let pausedFor = pausedAtUptime.map { max(0, now - $0) }
+            pausedAtUptime = nil
             clock.resume(at: now)
+            let recordingTime = clock.elapsed(at: now)
+            if let last = pauseEvents.indices.last, pauseEvents[last].duration == nil {
+                pauseEvents[last].duration = pausedFor
+            } else {
+                pauseEvents.append(.init(time: recordingTime, duration: pausedFor))
+            }
+            if let pausedFor { journal?.resume(at: recordingTime, pausedFor: pausedFor) }
             audio?.resume()
             pen.toggleKeyEnabled = true
         }
@@ -432,6 +470,8 @@ final class ExplainRecorder {
             work = try ExplainJournal.makeTakeFolder(in: outputRoot)
         } catch {
             workFolder = nil
+            outputMute.restore()
+            releaseBoothMic()
             toolbar.hide()
             self.feed = nil
             Task { @MainActor in await feed.stop() }
@@ -442,14 +482,28 @@ final class ExplainRecorder {
         toolbar.model.elapsed = 0
         toolbar.model.remaining = nil
         toolbar.model.isPaused = false
+        if outputMute.isActive { outputMute.restoreNow() }
+        playStartSound()
         startRecording(into: work, feed: feed)
+    }
+
+    private func playStartSound(onAudible: (@MainActor () -> Void)? = nil) {
+        quietAt = nil
+        sounds.play(.start, onAudible: onAudible) { [weak self] time in
+            guard let self else { return }
+            self.quietAt = time
+            self.audio?.setSilentUntil(time)
+            if self.state == .recording { self.muteWhenQuiet() }
+        }
     }
 
     /// Stops taking frames, notes and voice; shared by stop, discard and restart.
     private func endCapture(keepingFeed: Bool = false) -> (frames: [ExplainFrameSampler.RawFrame],
-                                  noted: (places: [ExplainSupport.PlaceChange], clicks: [ExplainSupport.ClickTarget]),
+                                  noted: (places: [ExplainSupport.PlaceChange], clicks: [ExplainSupport.ClickTarget],
+                                          selections: [ExplainSupport.Selection]),
                                   colors: [ExplainSupport.ColorPick],
                                   notes: [ExplainSupport.AppNote],
+                                  pauses: [ExplainSupport.PauseEvent],
                                   voice: URL?, duration: TimeInterval, feed: ExplainScreenFeed?) {
         tickTimer?.invalidate()
         tickTimer = nil
@@ -460,7 +514,7 @@ final class ExplainRecorder {
         pen.hide()
         let frames = sampler?.stop() ?? []
         sampler = nil
-        let noted = context?.stop() ?? (places: [], clicks: [])
+        let noted = context?.stop() ?? (places: [], clicks: [], selections: [])
         context = nil
         var voice: URL?
         if let audio {
@@ -487,7 +541,10 @@ final class ExplainRecorder {
         colorPicks = []
         let notes = appNotes
         appNotes = []
-        return (frames, noted, colors, notes, voice, duration, keepingFeed ? nil : feed)
+        let pauses = pauseEvents
+        pauseEvents = []
+        pausedAtUptime = nil
+        return (frames, noted, colors, notes, pauses, voice, duration, keepingFeed ? nil : feed)
     }
 
     // MARK: - Stop
@@ -516,7 +573,9 @@ final class ExplainRecorder {
         Task { @MainActor in
             await feed?.stop()
             let markdown = await Self.finish(frames: frames, places: noted.places, clicks: noted.clicks,
-                                             colors: ended.colors, notes: ended.notes, voice: voice, duration: duration,
+                                             selections: noted.selections,
+                                             colors: ended.colors, notes: ended.notes, pauses: ended.pauses,
+                                             voice: voice, duration: duration,
                                              language: language, arrow: arrow, work: work, output: output,
                                              silentMic: silentMic)
             self.workFolder = nil
@@ -548,8 +607,10 @@ final class ExplainRecorder {
     nonisolated private static func finish(frames: [ExplainFrameSampler.RawFrame],
                                            places: [ExplainSupport.PlaceChange],
                                            clicks: [ExplainSupport.ClickTarget],
+                                           selections: [ExplainSupport.Selection] = [],
                                            colors: [ExplainSupport.ColorPick] = [],
-                                           notes: [ExplainSupport.AppNote] = [], voice: URL?,
+                                           notes: [ExplainSupport.AppNote] = [],
+                                           pauses: [ExplainSupport.PauseEvent] = [], voice: URL?,
                                            duration: TimeInterval, language: ExplainLanguage,
                                            arrow: ExplainFrameMarker.Arrow?, work: URL,
                                            output: URL, recoveredNote: String? = nil,
@@ -575,14 +636,33 @@ final class ExplainRecorder {
             note = "(No microphone access, so there is no voice, only frames.)"
         }
 
-        let plain = frames.map(\.frame)
+        // Like the speech, only on a take's first recovery.
+        var plain = frames.map(\.frame)
+        if transcribes { plain = await highlighted(frames, selections: selections) }
+        let clicks = ExplainSupport.clicks(clicks, outsideHighlightsIn: plain)
         let places = ExplainSupport.tidied(places)
-        let entries = ExplainSupport.withNotes(ExplainSupport.withColors(
-            ExplainSupport.withClicks(
-                ExplainSupport.withPlaces(ExplainSupport.entries(frames: plain, segments: segments, language: language),
-                                          frames: plain, places: places),
-                frames: plain, clicks: clicks),
-            frames: plain, picks: colors), frames: plain, notes: notes)
+        let entries = ExplainSupport.withPauses(
+            ExplainSupport.withNotes(ExplainSupport.withColors(
+                ExplainSupport.withClicks(
+                    ExplainSupport.withPlaces(ExplainSupport.entries(frames: plain, segments: segments, language: language),
+                                              frames: plain, places: places),
+                    frames: plain, clicks: clicks),
+                frames: plain, picks: colors), frames: plain, notes: notes),
+            frames: plain, pauses: pauses)
+        if transcribes {
+            let listed = entries.compactMap { entry -> Int? in
+                guard case .frame(let index) = entry,
+                      ExplainSupport.wantsNearby(plain[index], clicks: clicks) else { return nil }
+                return index
+            }
+            let lines = await ExplainScreenReader.readAll(listed) { index in
+                guard let pointer = frames[index].frame.pointer,
+                      let image = ExplainScreenReader.image(at: frames[index].file) else { return nil }
+                return await ExplainScreenReader.line(in: image, at: pointer, scale: frames[index].scale,
+                                                      recognize: ExplainScreenReader.liveText)
+            }
+            for (index, line) in lines { plain[index].nearby = line }
+        }
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: output, withIntermediateDirectories: true)
@@ -650,6 +730,27 @@ final class ExplainRecorder {
         }
         try? manager.removeItem(at: work)
         return (text, file)
+    }
+
+    /// The frames with the text that was highlighted in them: as the app
+    /// reported it, else read off the picture.
+    nonisolated private static func highlighted(_ frames: [ExplainFrameSampler.RawFrame],
+                                                selections: [ExplainSupport.Selection]) async -> [ExplainSupport.Frame] {
+        let plain = frames.map(\.frame)
+        var texts: [Int: String] = [:]
+        var unread: [Int] = []
+        for index in plain.indices where plain[index].selecting != nil {
+            texts[index] = ExplainSupport.selection(for: plain[index], in: selections)
+            if texts[index] == nil { unread.append(index) }
+        }
+        let read = await ExplainScreenReader.readAll(unread) { index in
+            let frame = frames[index].frame
+            guard let from = frame.selecting?.from,
+                  let image = ExplainScreenReader.image(at: frames[index].file) else { return nil }
+            return await ExplainScreenReader.highlightedText(in: image, near: [frame.pointer, from].compactMap { $0 },
+                                                             recognize: ExplainScreenReader.liveText)
+        }
+        return ExplainSupport.withHighlights(plain, texts: texts.merging(read) { reported, _ in reported })
     }
 
     /// Compresses the recorded PCM voice into a small AAC `.m4a`.
@@ -720,7 +821,9 @@ final class ExplainRecorder {
         let note = "(Vorssaint stopped while this was recording, so it was saved afterwards: "
             + "everything up to \(ExplainSupport.timestamp(take.duration)).)"
         let result = await finish(frames: take.frames, places: take.places, clicks: take.clicks,
-                                  colors: take.colors, notes: take.notes, voice: take.voice, duration: take.duration,
+                                  selections: take.selections,
+                                  colors: take.colors, notes: take.notes, pauses: take.pauses,
+                                  voice: take.voice, duration: take.duration,
                                   language: ExplainLanguage.saved(take.session.language), arrow: arrow,
                                   work: folder, output: output, recoveredNote: note,
                                   transcribes: attempt == 1)
@@ -874,8 +977,13 @@ final class ExplainFrameSampler: @unchecked Sendable {
     }
 
     /// Just after a pen stroke, so the line is in the frame.
-    func drawing(at point: CGPoint, uptime: TimeInterval) {
-        queue.async { self.capture(at: point, uptime: uptime, isClick: false, isDrawing: true) }
+    func drawing(at point: CGPoint, uptime: TimeInterval, inkCleared: Bool) {
+        queue.async { self.capture(at: point, uptime: uptime, isClick: false, isDrawing: true, inkCleared: inkCleared) }
+    }
+
+    /// Just after a drag or double click from `start`, which began at `since`.
+    func selected(from start: CGPoint, since: TimeInterval, to point: CGPoint, uptime: TimeInterval) {
+        queue.async { self.capture(at: point, uptime: uptime, isClick: false, selection: (start, since)) }
     }
 
     func stop() -> [RawFrame] {
@@ -884,14 +992,15 @@ final class ExplainFrameSampler: @unchecked Sendable {
         return queue.sync { frames }
     }
 
-    private func capture(at point: CGPoint, uptime: TimeInterval, isClick: Bool, isDrawing: Bool = false) {
+    private func capture(at point: CGPoint, uptime: TimeInterval, isClick: Bool, isDrawing: Bool = false,
+                         inkCleared: Bool = false, selection: (from: CGPoint, since: TimeInterval)? = nil) {
         guard let time = clock.time(at: uptime), let picture = feed.picture(at: point) else { return }
         let signature = Self.signature(of: picture.image)
         let bounds = picture.displayBounds
         let scale = picture.scale
         let pointer = CGPoint(x: (point.x - bounds.minX) * scale, y: (point.y - bounds.minY) * scale)
 
-        if !isClick, !isDrawing, let last = frames.last {
+        if !isClick, !isDrawing, selection == nil, let last = frames.last {
             let moved = lastGlobalPointer.map { hypot($0.x - point.x, $0.y - point.y) > 20 } ?? true
             let changed = ExplainSupport.difference(signature, last.frame.signature) > 2
             let due = uptime - lastStored >= 2
@@ -901,8 +1010,14 @@ final class ExplainFrameSampler: @unchecked Sendable {
 
         let file = folder.appendingPathComponent(String(format: "raw-%05d.jpg", frames.count))
         guard Self.writeJPEG(picture.image, to: file) else { return }
+        let selecting = selection.map {
+            ExplainSupport.Frame.Selecting(since: clock.time(at: $0.since) ?? time,
+                                           from: CGPoint(x: ($0.from.x - bounds.minX) * scale,
+                                                         y: ($0.from.y - bounds.minY) * scale))
+        }
         let frame = ExplainSupport.Frame(time: time, pointer: pointer,
-                                         isClick: isClick, signature: signature, isDrawing: isDrawing)
+                                         isClick: isClick, signature: signature, isDrawing: isDrawing,
+                                         inkCleared: inkCleared, selecting: selecting)
         frames.append(RawFrame(frame: frame, file: file, scale: scale))
         journal?.frame(frame, file: file, scale: scale)
         lastStored = uptime

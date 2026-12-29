@@ -147,8 +147,12 @@ enum ExplainJournalTests {
         }
         writer.click(.init(time: 11, description: "link “Pricing”", app: "Safari"))
         writer.place(.init(time: 0.5, place: .init(app: "Safari", window: "Pricing", url: "https://example.com")))
+        writer.selection(.init(time: 19, text: "My favorite line"))
         writer.color(.init(time: 20, hex: "#E4FF8B", copied: "#E4FF8B", app: "Aside"))
         writer.note(.init(time: 21, app: "Timeline", text: "“Short 3” v5, paused at 1:23.40"))
+        writer.pause(at: 25)
+        writer.resume(at: 25, pausedFor: 14.5)
+        writer.pause(at: 35)
         writer.progress(40, force: true)
         // Logged, but its picture never made it to disk.
         writer.frame(.init(time: 41, pointer: nil, isClick: false, signature: signature(9)),
@@ -171,10 +175,13 @@ enum ExplainJournalTests {
         suite.expect(take.frames.contains { $0.frame.isClick }, "the click frame is recovered")
         suite.expect(take.clicks.first?.description == "link “Pricing”" && take.places.first?.place.app == "Safari",
                      "clicks and places are recovered")
+        suite.expect(take.selections == [.init(time: 19, text: "My favorite line")], "a selection survives")
         suite.expect(take.colors == [.init(time: 20, hex: "#E4FF8B", copied: "#E4FF8B", app: "Aside")],
                      "picked colors are recovered")
         suite.expect(take.notes == [.init(time: 21, app: "Timeline", text: "“Short 3” v5, paused at 1:23.40")],
                      "other apps' notes are recovered")
+        suite.expect(take.pauses == [.init(time: 25, duration: 14.5), .init(time: 35, duration: nil)],
+                     "pauses and resumes are recovered")
         suite.expect(take.duration >= 40 && take.duration <= 41, "the duration is what the take reached")
         suite.expect(take.session.language == "da-DK", "the recovered take keeps its speech language")
         let frames = take.voice.flatMap { try? AVAudioFile(forReading: $0) }?.length ?? 0

@@ -9,6 +9,8 @@ import AVFoundation
 /// over before the mic is listened to (`ExplainVoiceRecorder.setSilentUntil`)
 /// and the second comes after it closed, so neither is in the recording.
 final class ExplainSounds: @unchecked Sendable {
+    static let shared = ExplainSounds()
+
     enum Tick { case start, end }
 
     /// Off in the headless probe.
@@ -16,38 +18,103 @@ final class ExplainSounds: @unchecked Sendable {
     static let duration: TimeInterval = 0.15
 
     /// A sleeping output that takes longer than this to wake gets no tick.
-    private static let patience: TimeInterval = 0.4
+    /// Cold CoreAudio / idle DAC wakeups routinely take ~0.45-0.6 s.
+    private static let patience: TimeInterval = 1.2
+    /// Never hold up the recording bar longer than this waiting for audio wake.
+    private static let maxVisualSyncWait: TimeInterval = 0.45
+    /// Measured AudioQueue prime time between `AVAudioPlayer.play()` returning
+    /// and the first sample reaching CoreAudio.
+    private static let audioQueuePrime: TimeInterval = 0.025
 
-    private let queue = DispatchQueue(label: "com.vorssaint.explain.sounds", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.vorssaint.explain.sounds", qos: .userInteractive)
     // Only touched on `queue`.
     private var players: [Tick: AVAudioPlayer] = [:]
 
+    /// Preloads and prepares both sounds off the main thread so the first
+    /// recording start doesn't pay file loading and AudioQueue setup cost.
+    func warmUp() {
+        guard Self.isEnabled else { return }
+        queue.async {
+            for tick in [Tick.start, .end] where self.players[tick] == nil {
+                guard let player = Self.player(tick) else { continue }
+                player.prepareToPlay()
+                self.players[tick] = player
+            }
+        }
+    }
+
+    /// `onAudible` fires on the main queue right as the sound reaches the
+    /// output (after `play()` returns + CoreAudio output latency, capped at
+    /// `maxVisualSyncWait`), so the bar pops up in sync with the sound instead
+    /// of beating Bluetooth / cold audio wakeups by 200-500 ms.
+    ///
     /// `quietAt` gets the uptime from which nothing of the tick can be heard
     /// any more, on the main queue, once it is known (within `patience`, a
     /// moment after the tick started).
-    func play(_ tick: Tick, quietAt: (@MainActor (TimeInterval) -> Void)? = nil) {
+    func play(
+        _ tick: Tick,
+        onAudible: (@MainActor () -> Void)? = nil,
+        quietAt: (@MainActor (TimeInterval) -> Void)? = nil
+    ) {
         guard Self.isEnabled else {
-            MainActor.assumeIsolated { quietAt?(0) }
+            MainActor.assumeIsolated {
+                onAudible?()
+                quietAt?(0)
+            }
             return
         }
         let asked = ProcessInfo.processInfo.systemUptime
+        let audible = Once(onAudible)
         let answer = Answer(quietAt)
+        if onAudible != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.maxVisualSyncWait) {
+                MainActor.assumeIsolated { audible.fire() }
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) {
             MainActor.assumeIsolated { answer.give(ProcessInfo.processInfo.systemUptime) }
         }
         queue.async {
-            let player = self.players[tick] ?? Self.player(tick)
-            self.players[tick] = player
+            var player = self.players[tick] ?? Self.player(tick)
             player?.currentTime = 0
-            player?.play()
+            if player?.play() != true {
+                // Output route may have changed since warm-up; rebuild once.
+                player = Self.player(tick)
+                player?.prepareToPlay()
+                player?.play()
+            }
+            self.players[tick] = player
             let now = ProcessInfo.processInfo.systemUptime
             if tick == .start, now - asked > Self.patience { player?.stop() }
+            if onAudible != nil {
+                let outputDelay = ExplainOutputMute.outputLatency + Self.audioQueuePrime
+                let remainingCap = max(0, Self.maxVisualSyncWait - (now - asked))
+                let wait = min(outputDelay, remainingCap)
+                if wait <= 0.002 {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { audible.fire() } }
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                        MainActor.assumeIsolated { audible.fire() }
+                    }
+                }
+            }
             let length = player?.duration ?? 0
             // The way through the output, the room and the mic.
             let tail = ExplainOutputMute.outputIsBluetooth ? 0.3 : 0.08
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { answer.give(now + length + tail) }
             }
+        }
+    }
+
+    /// Runs a handler at most once on the main actor.
+    private final class Once: @unchecked Sendable {
+        private var handler: (@MainActor () -> Void)?
+        init(_ handler: (@MainActor () -> Void)?) { self.handler = handler }
+        @MainActor func fire() {
+            let handler = self.handler
+            self.handler = nil
+            handler?()
         }
     }
 

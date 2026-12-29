@@ -86,6 +86,8 @@ final class ExplainToolbar {
     /// Ghost's projects and the one a new chat lands in by default.
     var chatProjects: (() -> (all: [ExplainGhost.Project], current: ExplainGhost.Project?))?
     var windowNumber: Int? { panel?.windowNumber }
+    /// Both the bar and its tooltip panel, so ScreenCaptureKit excludes both.
+    var windowNumbers: [Int] { [panel?.windowNumber, tooltip.windowNumber].compactMap { $0 } }
     /// Where the bar is on screen (Cocoa coordinates), nil while hidden.
     var frame: NSRect? {
         guard let panel, panel.isVisible, !isClosing else { return nil }
@@ -104,6 +106,7 @@ final class ExplainToolbar {
     private static func bar(in window: NSRect) -> NSRect { window.insetBy(dx: margin, dy: margin) }
 
     private var panel: NSPanel?
+    private let tooltip = PillTooltip()
     private var isClosing = false
     private var confirmTimer: Timer?
     private var stopButton: BarButton?
@@ -122,7 +125,15 @@ final class ExplainToolbar {
         model.onChange = { [weak self] in self?.refresh() }
     }
 
-    func show() {
+    /// Creates the bar and tooltip windows off-screen and resets state so
+    /// ScreenCaptureKit can exclude their `windowNumbers` before `show` runs.
+    func prepare() {
+        resetModel()
+        if panel == nil { panel = makePanel() }
+        tooltip.prepare(level: NSWindow.Level(rawValue: (Self.probeLevel ?? .screenSaver).rawValue + 1))
+    }
+
+    private func resetModel() {
         model.elapsed = 0
         model.isPaused = false
         model.isPenOn = false
@@ -130,6 +141,10 @@ final class ExplainToolbar {
         model.savingLabel = "Saving"
         model.remaining = nil
         model.confirming = nil
+    }
+
+    func show(resetting: Bool = true) {
+        if resetting { resetModel() }
         let panel = self.panel ?? makePanel()
         self.panel = panel
         refresh()
@@ -227,6 +242,7 @@ final class ExplainToolbar {
     }
 
     func hide() {
+        tooltip.hideNow()
         confirmTimer?.invalidate()
         confirmTimer = nil
         model.confirming = nil
@@ -245,6 +261,7 @@ final class ExplainToolbar {
 
     /// Right-click on the new chat button: pick the project it lands in.
     private func showChatMenu(from button: NSView) {
+        tooltip.hideNow()
         guard let (projects, current) = chatProjects?(), !projects.isEmpty else { return }
         onAction?(.choosingChat)
         let menu = NSMenu()
@@ -269,14 +286,52 @@ final class ExplainToolbar {
         @objc private func fire() { run() }
     }
 
-    private func updateChatTip() {
-        let place = chatProjects?().current.map { " in \($0.title)" } ?? ""
-        chatButton?.toolTip = "Stop and send to a new Ghost chat\(place). Right-click to pick the project."
+    private static var stopShortcut: String {
+        GlobalShortcutRole.captureExplain.assignedShortcut()?.displayString ?? "⌘⇧6"
+    }
+
+    private static var penShortcut: String {
+        let hold = ExplainPenKey.saved(UserDefaults.standard.string(forKey: DefaultsKey.captureExplainPenKey)).symbol
+        return hold.map { "\(ExplainPenKey.toggleShortcut) · hold \($0)" } ?? ExplainPenKey.toggleShortcut
+    }
+
+    private func tip(for button: BarButton) -> PillTooltip.Content? {
+        if button === stopButton {
+            let label = model.micWarning.map { "\($0) Stop & copy" } ?? "Stop & copy"
+            return .init(title: label, shortcut: Self.stopShortcut)
+        }
+        if button === pauseButton {
+            return .init(title: model.isPaused ? "Resume" : "Pause", shortcut: ExplainPenKey.pauseShortcut)
+        }
+        if button === penButton {
+            return .init(title: model.isPenOn ? "Stop drawing" : "Draw", shortcut: Self.penShortcut)
+        }
+        if button === restartButton {
+            return .init(title: "Start over", shortcut: nil)
+        }
+        if button === discardButton {
+            let confirming = model.confirming == .discard
+            return .init(title: confirming ? "Click again to delete" : "Throw away", shortcut: nil)
+        }
+        if button === chatButton {
+            let place = chatProjects?().current.map { " in \($0.title)" } ?? ""
+            return .init(title: "New Ghost chat\(place)", shortcut: "Right-click for project")
+        }
+        return nil
+    }
+
+    private func syncTip(for button: BarButton?) {
+        guard let button, let content = tip(for: button) else { return }
+        // Keep accessibility description current; native NSView.toolTip doesn't
+        // appear on non-activating panels when the app is inactive.
+        button.accessibilityLabelText = content.accessibilityText
+        tooltip.updateIfActive(for: button, content: content, barFrame: frame)
     }
 
     /// Throw away takes a second click within three seconds (the button
     /// turns into a red "Delete"), so one stray click never loses a recording.
     private func tapped(_ action: Action) {
+        if action != .discard { tooltip.hideNow() }
         switch action {
         case .discard:
             if model.confirming == action {
@@ -309,24 +364,25 @@ final class ExplainToolbar {
         if !model.isSaving, model.remaining == nil, model.micWarning != nil {
             stopButton?.title = Self.clock(model.elapsed) + " · No mic sound"
         }
-        stopButton?.toolTip = model.micWarning.map { "\($0) Stop and send (⌘⇧6)" } ?? "Stop and send (⌘⇧6)"
         stopButton?.dimmedTitle = model.isPaused || model.isSaving
         stopButton?.isBusy = model.isSaving
         stopButton?.isEnabled = !model.isSaving
         chatButton?.isEnabled = !model.isSaving
-        // Grey until there is something to send, then blue, as in a chat box.
-        chatButton?.style = model.elapsed >= 1 && !model.isSaving ? .selected : .plain
+        chatButton?.style = !model.isSaving ? .selected : .plain
         pauseButton?.isEnabled = !model.isSaving
         restartButton?.isEnabled = !model.isSaving
         discardButton?.isEnabled = !model.isSaving
         pauseButton?.symbol = model.isPaused ? "play.fill" : "pause.fill"
-        pauseButton?.toolTip = model.isPaused ? "Resume" : "Pause"
         penButton?.style = model.isPenOn ? .selected : .plain
         penButton?.isEnabled = model.canDraw && !model.isPaused && !model.isSaving
         let confirmingDiscard = model.confirming == .discard
         discardButton?.style = confirmingDiscard ? .warning : .plain
         discardButton?.label = confirmingDiscard ? "Delete" : nil
-        discardButton?.toolTip = confirmingDiscard ? "Click again to throw the recording away" : "Throw away"
+        if model.isSaving {
+            tooltip.hideNow()
+        } else {
+            buttons.forEach { syncTip(for: $0) }
+        }
         fitPanel()
     }
 
@@ -398,19 +454,26 @@ final class ExplainToolbar {
     private func makePanel() -> NSPanel {
         let side = Self.height - Self.inset * 2
         let stop = BarButton(kind: .stop, side: side) { [weak self] in self?.tapped(.stop) }
-        stop.toolTip = "Stop and send (⌘⇧6)"
         let chat = BarButton(kind: .send, side: side) { [weak self] in self?.tapped(.newChat(nil)) }
-        chat.onHover = { [weak self] in self?.updateChatTip() }
         chat.onRightClick = { [weak self, weak chat] in if let chat { self?.showChatMenu(from: chat) } }
         let pause = BarButton(kind: .icon("pause.fill"), side: side) { [weak self] in self?.tapped(.pause) }
         let pen = BarButton(kind: .icon("pencil.and.scribble"), side: side) { [weak self] in self?.tapped(.pen) }
-        pen.toolTip = "Draw on the screen (\(ExplainPenKey.toggleShortcut), or hold the pen key)"
         let restart = BarButton(kind: .icon("arrow.counterclockwise"), side: side) { [weak self] in self?.tapped(.restart) }
-        restart.toolTip = "Start over"
         let discard = BarButton(kind: .icon("trash"), side: side) { [weak self] in self?.tapped(.discard) }
         (stopButton, pauseButton, penButton, restartButton, discardButton) = (stop, pause, pen, restart, discard)
         chatButton = chat
-        updateChatTip()
+        for button in buttons {
+            button.onHover = { [weak self, weak button] in
+                guard let self, let button, !self.model.isSaving, let content = self.tip(for: button) else { return }
+                button.accessibilityLabelText = content.accessibilityText
+                self.tooltip.hover(button: button, content: content, barFrame: self.frame)
+            }
+            button.onHoverEnd = { [weak self, weak button] in
+                guard let self, let button else { return }
+                self.tooltip.unhover(button: button)
+            }
+        }
+        buttons.forEach { syncTip(for: $0) }
 
         let row = NSStackView(views: [stop, Divider(), pause, pen, Divider(), restart, discard, chat])
         row.wantsLayer = true
@@ -466,9 +529,19 @@ final class ExplainToolbar {
         panel.setContentSize(window.size)
         panel.onDragStart = { [weak self] in
             guard let self else { return }
+            self.tooltip.hideNow()
             self.buttons.forEach { $0.cancelPress() }
         }
         return panel
+    }
+
+    /// For the headless UI probe: shows the tooltip above button `index` immediately.
+    func showTooltipForProbe(buttonIndex: Int) {
+        guard buttons.indices.contains(buttonIndex) else { return }
+        let button = buttons[buttonIndex]
+        guard let content = tip(for: button) else { return }
+        tooltip.prepare(level: NSWindow.Level(rawValue: (Self.probeLevel ?? .screenSaver).rawValue + 1))
+        tooltip.showImmediately(for: button, content: content, barFrame: frame)
     }
 
     private func pin(_ row: NSView, to parent: NSView) {
@@ -570,7 +643,9 @@ private final class BarButton: NSView {
         }
     }
     var onHover: (() -> Void)?
+    var onHoverEnd: (() -> Void)?
     var onRightClick: (() -> Void)?
+    var accessibilityLabelText: String?
     private var spinTimer: Timer?
     private var spin: CGFloat = 0
 
@@ -671,7 +746,10 @@ private final class BarButton: NSView {
         hovering = true
         onHover?()
     }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        onHoverEnd?()
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
@@ -701,7 +779,7 @@ private final class BarButton: NSView {
         let red = ExplainPointerHalo.ringColor
         switch style {
         case .selected:
-            (isSend ? NSColor.systemBlue : NSColor.controlAccentColor).setFill()
+            NSColor.systemBlue.setFill()
             shape.fill()
         case .warning:
             red.setFill()
@@ -747,7 +825,7 @@ private final class BarButton: NSView {
                       withAttributes: attributes)
         case .icon, .send:
             let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: isSend ? .bold : .medium)
-            guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: accessibilityLabelText)?
                 .withSymbolConfiguration(configuration) else { return }
             let tint: NSColor = style == .plain ? .labelColor : .white
             let tinted = NSImage(size: image.size, flipped: false) { rect in
@@ -782,5 +860,241 @@ private final class Divider: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.12)).setFill()
         NSRect(x: 3, y: 0, width: 1, height: bounds.height).fill()
+    }
+}
+
+/// Non-activating glass tooltip for the Explain bottom pill.
+///
+/// `ExplainToolbar`'s `BarPanel` never becomes key and sits at `.screenSaver`
+/// level while another app is active, so AppKit's native `NSView.toolTip`
+/// never appears over it (and wouldn't be excluded from ScreenCaptureKit).
+/// This panel floats right above the bar, is excluded alongside it, shows
+/// after 0.3 s, and swaps immediately when moving between pill buttons.
+@MainActor
+private final class PillTooltip {
+    struct Content: Equatable {
+        var title: String
+        var shortcut: String?
+
+        var accessibilityText: String {
+            shortcut.map { "\(title) (\($0))" } ?? title
+        }
+    }
+
+    private static let showDelay: TimeInterval = 0.3
+    private static let switchGrace: TimeInterval = 0.06
+    private static let gap: CGFloat = 8
+    private static let horizontalPadding: CGFloat = 10
+    private static let verticalPadding: CGFloat = 5
+    private static let shortcutGap: CGFloat = 7
+    private static let titleFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let shortcutFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+
+    var windowNumber: Int? { panel?.windowNumber }
+
+    private var panel: NSPanel?
+    private var glassBackground: NSView?
+    private var contentView: ContentView?
+    private var level: NSWindow.Level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+    private weak var activeButton: NSView?
+    private var pendingShow: DispatchWorkItem?
+    private var pendingHide: DispatchWorkItem?
+
+    func prepare(level: NSWindow.Level) {
+        self.level = level
+        let panel = ensurePanel()
+        panel.level = level
+    }
+
+    func hover(button: NSView, content: Content, barFrame: NSRect?) {
+        cancelTimers()
+        activeButton = button
+        if panel?.isVisible == true {
+            show(content: content, over: button, barFrame: barFrame)
+            return
+        }
+        let work = DispatchWorkItem { [weak self, weak button] in
+            MainActor.assumeIsolated {
+                guard let self, let button, self.activeButton === button,
+                      button.window?.isVisible == true else { return }
+                self.show(content: content, over: button, barFrame: barFrame)
+            }
+        }
+        pendingShow = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.showDelay, execute: work)
+    }
+
+    func unhover(button: NSView) {
+        guard activeButton === button else { return }
+        pendingShow?.cancel()
+        pendingShow = nil
+        guard panel?.isVisible == true else {
+            activeButton = nil
+            return
+        }
+        let work = DispatchWorkItem { [weak self, weak button] in
+            MainActor.assumeIsolated {
+                guard let self, self.activeButton === button else { return }
+                self.hideNow()
+            }
+        }
+        pendingHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.switchGrace, execute: work)
+    }
+
+    func updateIfActive(for button: NSView, content: Content, barFrame: NSRect?) {
+        guard activeButton === button else { return }
+        if panel?.isVisible == true {
+            show(content: content, over: button, barFrame: barFrame)
+        } else if pendingShow != nil {
+            hover(button: button, content: content, barFrame: barFrame)
+        }
+    }
+
+    func showImmediately(for button: NSView, content: Content, barFrame: NSRect?) {
+        cancelTimers()
+        activeButton = button
+        show(content: content, over: button, barFrame: barFrame)
+    }
+
+    func hideNow() {
+        cancelTimers()
+        activeButton = nil
+        panel?.orderOut(nil)
+    }
+
+    private func cancelTimers() {
+        pendingShow?.cancel()
+        pendingShow = nil
+        pendingHide?.cancel()
+        pendingHide = nil
+    }
+
+    private func show(content: Content, over button: NSView, barFrame: NSRect?) {
+        guard let ownerWindow = button.window else { return }
+        let panel = ensurePanel()
+        panel.level = level
+        guard let contentView else { return }
+
+        contentView.content = content
+        let size = contentView.fittingSize
+        contentView.frame = NSRect(origin: .zero, size: size)
+        if #available(macOS 26.0, *), let glass = glassBackground as? NSGlassEffectView {
+            glass.frame = NSRect(origin: .zero, size: size)
+            glass.cornerRadius = size.height / 2
+        } else if let effect = glassBackground {
+            effect.frame = NSRect(origin: .zero, size: size)
+            effect.layer?.cornerRadius = size.height / 2
+        }
+
+        let buttonScreen = ownerWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let anchorBar = barFrame ?? ownerWindow.frame
+        let screen = ownerWindow.screen?.visibleFrame
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: buttonScreen.midX, y: buttonScreen.midY)) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+
+        var x = (buttonScreen.midX - size.width / 2).rounded()
+        var y = (anchorBar.maxY + Self.gap).rounded()
+        if y + size.height > screen.maxY - 4 {
+            y = (anchorBar.minY - Self.gap - size.height).rounded()
+        }
+        x = min(max(screen.minX + 8, x), max(screen.minX + 8, screen.maxX - 8 - size.width))
+        y = min(max(screen.minY + 4, y), max(screen.minY + 4, screen.maxY - 4 - size.height))
+
+        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    private func ensurePanel() -> NSPanel {
+        if let panel { return panel }
+        let initial = NSRect(x: -10_000, y: -10_000, width: 120, height: 28)
+        let panel = TooltipPanel(contentRect: initial, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.level = level
+        panel.animationBehavior = .none
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        let view = ContentView(frame: NSRect(origin: .zero, size: initial.size))
+        let background: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: initial.size))
+            glass.cornerRadius = initial.height / 2
+            glass.contentView = view
+            background = glass
+        } else {
+            let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: initial.size))
+            effect.material = .toolTip
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = initial.height / 2
+            effect.layer?.cornerCurve = .continuous
+            effect.layer?.masksToBounds = true
+            effect.addSubview(view)
+            background = effect
+        }
+        background.autoresizingMask = [.width, .height]
+        panel.contentView = background
+        self.panel = panel
+        self.glassBackground = background
+        self.contentView = view
+        return panel
+    }
+
+    private final class TooltipPanel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
+    private final class ContentView: NSView {
+        var content = Content(title: "", shortcut: nil) {
+            didSet {
+                if content != oldValue { needsDisplay = true }
+            }
+        }
+
+        override var isFlipped: Bool { false }
+
+        override var fittingSize: NSSize {
+            let titleSize = (content.title as NSString).size(withAttributes: [.font: PillTooltip.titleFont])
+            var width = PillTooltip.horizontalPadding * 2 + ceil(titleSize.width)
+            var height = ceil(titleSize.height)
+            if let shortcut = content.shortcut, !shortcut.isEmpty {
+                let keySize = (shortcut as NSString).size(withAttributes: [.font: PillTooltip.shortcutFont])
+                width += PillTooltip.shortcutGap + ceil(keySize.width)
+                height = max(height, ceil(keySize.height))
+            }
+            return NSSize(width: width, height: height + PillTooltip.verticalPadding * 2)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .font: PillTooltip.titleFont,
+                .foregroundColor: NSColor.labelColor,
+            ]
+            let titleString = content.title as NSString
+            let titleSize = titleString.size(withAttributes: titleAttributes)
+            let x = PillTooltip.horizontalPadding
+            let titleY = ((bounds.height - titleSize.height) / 2).rounded()
+            titleString.draw(at: NSPoint(x: x, y: titleY), withAttributes: titleAttributes)
+
+            if let shortcut = content.shortcut, !shortcut.isEmpty {
+                let keyAttributes: [NSAttributedString.Key: Any] = [
+                    .font: PillTooltip.shortcutFont,
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ]
+                let keyString = shortcut as NSString
+                let keySize = keyString.size(withAttributes: keyAttributes)
+                let keyX = x + ceil(titleSize.width) + PillTooltip.shortcutGap
+                let keyY = ((bounds.height - keySize.height) / 2).rounded()
+                keyString.draw(at: NSPoint(x: keyX, y: keyY), withAttributes: keyAttributes)
+            }
+        }
     }
 }

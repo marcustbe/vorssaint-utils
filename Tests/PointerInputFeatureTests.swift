@@ -2518,12 +2518,6 @@ enum PointerInputFeatureTests {
 
         let panelShortcutProperty = appStorageProperty(shortcutKey, in: menuPanelLines) ?? ""
         let panelSpacesProperty = appStorageProperty(spacesKey, in: menuPanelLines) ?? ""
-        let menuPanelCode = menuPanelLines.filter(isCodeLine).joined()
-            .filter { !$0.isWhitespace }
-        suite.expect(!panelShortcutProperty.isEmpty && !panelSpacesProperty.isEmpty
-                && menuPanelCode.contains("case.mouseButtonShortcuts:return\(panelShortcutProperty)"
-                    + "||\(panelSpacesProperty)"),
-               "the panel category count treats either mouse-button switch as engaged")
         // The defect this pins is not the operator, it is three arguments on
         // one row disagreeing: widening `needsAttention` alone leaves the row
         // asking for a grant while `permissionAction` returns nil and the

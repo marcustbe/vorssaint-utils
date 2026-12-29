@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         // Other apps (Timeline) can start Explain and add to its takes.
         ExplainBridge.listen()
+        ExplainSounds.shared.warmUp()
         // A take cut short by a crash left the sound muted: unmute it now.
         ExplainOutputMute.restoreLeftover()
         // Explain takes cut short by a crash or quit become normal recordings.

@@ -24,6 +24,7 @@ final class ExplainContextTracker: @unchecked Sendable {
     private var timer: Timer?
     // Only touched on `clickQueue`.
     private var clicks: [ExplainSupport.ClickTarget] = []
+    private var selections: [ExplainSupport.Selection] = []
     // Only touched on `queue`.
     private var places: [ExplainSupport.PlaceChange] = []
     private var candidate: ExplainSupport.PlaceChange?
@@ -54,14 +55,33 @@ final class ExplainContextTracker: @unchecked Sendable {
         }
     }
 
+    /// On the main thread, just after a drag or double click: the text the
+    /// app says is selected. Google Docs says nothing; there the highlight is
+    /// read off the picture afterwards (`ExplainScreenReader`).
+    func selection(uptime: TimeInterval) {
+        guard AXIsProcessTrusted(), let time = clock.time(at: uptime),
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let pid = app.processIdentifier
+        clickQueue.async {
+            guard ExplainAccessibility.canHoldHighlight(pid: pid),
+                  let read = SelectedTextReader.read(processID: pid)?.text,
+                  let text = ExplainSupport.selectedText(read) else { return }
+            let selection = ExplainSupport.Selection(time: time, text: text)
+            self.selections.append(selection)
+            self.journal?.selection(selection)
+        }
+    }
+
     /// On the main thread.
-    func stop() -> (places: [ExplainSupport.PlaceChange], clicks: [ExplainSupport.ClickTarget]) {
+    func stop() -> (places: [ExplainSupport.PlaceChange], clicks: [ExplainSupport.ClickTarget],
+                    selections: [ExplainSupport.Selection]) {
         timer?.invalidate()
         timer = nil
-        let clicks = clickQueue.sync { self.clicks }
+        let (clicks, selections) = clickQueue.sync { (self.clicks, self.selections) }
         return queue.sync {
             if let candidate, candidate.place != places.last?.place { places.append(candidate) }
-            return (places, clicks)
+            return (places, clicks, selections)
         }
     }
 
@@ -95,10 +115,14 @@ final class ExplainContextTracker: @unchecked Sendable {
         let title = ExplainAccessibility.text(window, kAXTitleAttribute).map { ExplainAccessibility.trimmed($0, to: 120) }
         var url: String?
         if isBrowser {
-            if let cached = webAreas[pid], cached.window == title,
-               let cachedURL = ExplainAccessibility.webURL(of: cached.element) {
+            // The focused page first: two tabs can share a title.
+            if let area = ExplainAccessibility.focusedWebArea(in: app) {
+                webAreas[pid] = (title, area)
+                url = ExplainAccessibility.webURL(of: area)
+            } else if let cached = webAreas[pid], cached.window == title,
+                      let cachedURL = ExplainAccessibility.webURL(of: cached.element) {
                 url = cachedURL
-            } else if let area = ExplainAccessibility.webArea(in: app, window: window) {
+            } else if let area = ExplainAccessibility.webArea(in: window) {
                 webAreas[pid] = (title, area)
                 url = ExplainAccessibility.webURL(of: area)
             }
@@ -145,22 +169,29 @@ enum ExplainAccessibility {
 
     // MARK: - Web pages
 
-    /// The page's web area: up from the focused element (cheap, when the
-    /// page has focus), else a bounded search down the window.
-    static func webArea(in app: AXUIElement, window: AXUIElement) -> AXUIElement? {
+    /// The web area of the page with focus, up from the focused element. The
+    /// outermost one with an address: a frame inside the page is a web area
+    /// too, and Google Docs keeps focus in one at about:blank.
+    static func focusedWebArea(in app: AXUIElement) -> AXUIElement? {
         var current = element(app, kAXFocusedUIElementAttribute)
+        var found: AXUIElement?
         var steps = 0
-        while let node = current, steps < 40 {
-            if text(node, kAXRoleAttribute) == "AXWebArea" { return node }
+        while let node = current, steps < 60 {
+            if text(node, kAXRoleAttribute) == "AXWebArea", webURL(of: node) != nil { found = node }
             current = element(node, kAXParentAttribute)
             steps += 1
         }
+        return found
+    }
+
+    /// The page's web area when focus is elsewhere: a bounded search down the window.
+    static func webArea(in window: AXUIElement) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = [(window, 0)]
         var visited = 0
         while !queue.isEmpty, visited < 300 {
             let (node, depth) = queue.removeFirst()
             visited += 1
-            if text(node, kAXRoleAttribute) == "AXWebArea" { return node }
+            if text(node, kAXRoleAttribute) == "AXWebArea", webURL(of: node) != nil { return node }
             guard depth < 12, let children = elements(node, kAXChildrenAttribute) else { continue }
             queue += children.map { ($0, depth + 1) }
         }
@@ -169,7 +200,21 @@ enum ExplainAccessibility {
 
     static func webURL(of area: AXUIElement) -> String? {
         guard let url = text(area, kAXURLAttribute), url.hasPrefix("http") else { return nil }
-        return trimmed(url, to: 300)
+        // Google Docs changes the part after "#" with every heading the caret passes.
+        let page = url.contains("//docs.google.com/") ? String(url.prefix { $0 != "#" }) : url
+        return trimmed(page, to: 300)
+    }
+
+    // MARK: - Selected text
+
+    /// Not in a one-line field: an address bar selects itself on a click, and
+    /// a password box is one too.
+    static func canHoldHighlight(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        guard let focused = element(app, kAXFocusedUIElementAttribute) else { return false }
+        return ![kAXTextFieldRole, kAXComboBoxRole, "AXSearchField"].contains(text(focused, kAXRoleAttribute) ?? "")
+            && text(focused, kAXSubroleAttribute) != kAXSecureTextFieldSubrole
     }
 
     // MARK: - Clicks

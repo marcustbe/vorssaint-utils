@@ -65,7 +65,7 @@ enum ExplainSupport {
     /// his apps, which would sway the sorting), the pictures and their marks.
     static func content(of markdown: String) -> String {
         markdown.split(separator: "\n")
-            .drop { line in !["In: ", "[", "(", "![", "Clicked: "].contains { line.hasPrefix($0) } }
+            .drop { line in !["In: ", "[", "(", "![", "Clicked", "Highlighted: ", "Pointer near: ", "Explain: "].contains { line.hasPrefix($0) } }
             .filter { !$0.hasPrefix("![") }.joined(separator: "\n")
             .replacingOccurrences(of: #" ?\{[0-9]+\}"#, with: "", options: .regularExpression)
     }
@@ -202,9 +202,26 @@ enum ExplainSupport {
         var signature: [UInt8]
         /// Taken just after a pen stroke, so the drawing is in it.
         var isDrawing = false
+        /// Lines were cleared since the drawing before this one, so it doesn't show them.
+        var inkCleared = false
 
-        /// Clicks and drawings are always kept.
-        var isMarked: Bool { isClick || isDrawing }
+        /// Taken just after a drag or a double click, which may have selected text.
+        var selecting: Selecting?
+        /// The text that turned out to be selected, read after the recording.
+        var highlight: String?
+        /// The line of text at the pointer, read off the picture.
+        var nearby: String?
+
+        struct Selecting: Equatable {
+            /// When the mouse went down for it.
+            var since: Double
+            /// Where, in the picture's own pixels.
+            var from: CGPoint
+        }
+
+        var isHighlight: Bool { highlight != nil }
+        /// Clicks, drawings and highlights are always kept.
+        var isMarked: Bool { isClick || isDrawing || isHighlight }
     }
 
     /// One spoken sentence.
@@ -246,6 +263,12 @@ enum ExplainSupport {
         var app: String?
     }
 
+    /// Text that was selected with the mouse, as the app reports it.
+    struct Selection: Equatable {
+        var time: Double
+        var text: String
+    }
+
     /// A color picked with Vorssaint's color picker while recording.
     struct ColorPick: Equatable {
         var time: Double
@@ -266,6 +289,14 @@ enum ExplainSupport {
         var text: String
     }
 
+    /// A moment where Explain recording itself was paused (and optionally resumed).
+    struct PauseEvent: Equatable {
+        /// Recording time when it paused (paused wall-clock time is skipped).
+        var time: Double
+        /// Wall-clock seconds it stayed paused before resuming; nil if stopped while paused.
+        var duration: Double?
+    }
+
     /// What the Markdown is made of, in order.
     enum Entry: Equatable {
         case speech(Segment)
@@ -273,6 +304,7 @@ enum ExplainSupport {
         case place(PlaceChange)
         case color(ColorPick)
         case note(AppNote)
+        case pause(PauseEvent)
         /// A click whose picture isn't listed.
         case click(ClickTarget)
     }
@@ -280,9 +312,12 @@ enum ExplainSupport {
     /// The loupe of the system color picker, as a click names it.
     static let colorSamplerApp = "ColorSampler"
 
-    static let signatureSize = (width: 16, height: 9)
+    /// Fine enough to notice a page of text scrolling: at 16 × 9 a scrolled
+    /// Google Doc differed by 2–3, no more than a menu opening.
+    static let signatureSize = (width: 48, height: 27)
     /// Mean difference (0–255) above which two frames show different screens.
-    static let changeThreshold = 6.0
+    /// A scrolled document gives 5–6.5, a pointer or caret moving under 2.5.
+    static let changeThreshold = 4.0
     /// A pointer that moved less than this (pixels) still points at the same thing.
     static let samePointerDistance: CGFloat = 60
     /// Pictures listed in the text. Agents open two to seven of them, however
@@ -297,7 +332,7 @@ enum ExplainSupport {
     static let pointerRest = 0.6
     /// Rests and moving screens (video, scrolling) get a picture this far apart at most.
     static let quietSpacing = 2.5
-    /// Pen lines stay on screen for 3 s, so the last stroke's frame shows the ones just before it.
+    /// Pen lines stay on screen for 3 s (unless letting go of Shift clears them, `inkCleared`), so the last stroke's frame shows the ones just before it.
     static let strokeStays = 2.5
 
     // MARK: - Speech
@@ -392,8 +427,16 @@ enum ExplainSupport {
             // double click is enough. From the end, so a stroke is only left
             // out when a listed picture still shows it.
             let covered = chosen.map { frames[$0] }.contains { later in
+                // The clicks and drag that selected text show less than the picture after them.
+                if later.isHighlight, !frame.isDrawing, let since = later.selecting?.since,
+                   frame.time >= since - 0.1 { return true }
                 guard later.time - frame.time <= strokeStays, sameScreen(frame, later) else { return false }
-                if frame.isDrawing { return later.isDrawing }
+                if frame.isHighlight { return false }
+                if frame.isDrawing {
+                    return later.isDrawing && !frames[(index + 1)...].contains {
+                        $0.inkCleared && $0.time <= later.time
+                    }
+                }
                 return later.isClick && later.time - frame.time <= 1 && sameSpot(frame, later)
             }
             if !covered { chosen.insert(index) }
@@ -474,11 +517,11 @@ enum ExplainSupport {
     }
 
     /// Thins evenly past `limit`: the quiet pictures go first, then clicks.
-    /// Drawings always stay.
+    /// Drawings and highlights always stay.
     private static func thinned(_ indices: [Int], to limit: Int, frames: [Frame]) -> [Int] {
         guard indices.count > limit else { return indices }
-        var kept = indices.filter { frames[$0].isDrawing }
-        for group in [indices.filter { frames[$0].isClick && !frames[$0].isDrawing },
+        var kept = indices.filter { frames[$0].isDrawing || frames[$0].isHighlight }
+        for group in [indices.filter { frames[$0].isClick && !frames[$0].isDrawing && !frames[$0].isHighlight },
                       indices.filter { !frames[$0].isMarked }] where !group.isEmpty {
             let room = min(max(0, limit - kept.count), group.count)
             let step = Double(group.count) / Double(max(room, 1))
@@ -538,13 +581,71 @@ enum ExplainSupport {
         }
         for index in result.indices where result[index].place.url == nil {
             let place = result[index].place
-            result[index].place.url = result.first {
-                $0.place.app == place.app && $0.place.window == place.window && $0.place.url != nil
-            }?.place.url
+            let known = result.compactMap {
+                $0.place.app == place.app && $0.place.window == place.window ? $0.place.url : nil
+            }
+            // Two documents can share a title: then neither address is a safe guess.
+            guard Set(known.map(document)).count == 1 else { continue }
+            result[index].place.url = known.first
         }
         var kept: [PlaceChange] = []
         for change in result where change.place != kept.last?.place { kept.append(change) }
         return kept
+    }
+
+    /// An address without the spot in the page, which Google Docs keeps changing.
+    private static func document(_ url: String) -> String {
+        let page = url.prefix { $0 != "#" }
+        return String(page.contains("//docs.google.com/") ? page.prefix { $0 != "?" } : page)
+    }
+
+    // MARK: - Highlights
+
+    /// Text on one line, without the invisible characters editors put in
+    /// empty fields; a long text keeps its start and end. Nil when nothing is left.
+    static func selectedText(_ text: String) -> String? {
+        let visible = text.unicodeScalars.filter { !["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{FFFC}"].contains($0) }
+        let flat = String(String.UnicodeScalarView(visible)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard flat.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        return flat.count > 600 ? flat.prefix(400) + " […] " + flat.suffix(180) : flat
+    }
+
+    /// The selection an app reported when `frame` was taken.
+    static func selection(for frame: Frame, in selections: [Selection]) -> String? {
+        guard frame.selecting != nil else { return nil }
+        return selections.filter { abs($0.time - frame.time) <= 0.35 }
+            .min { abs($0.time - frame.time) < abs($1.time - frame.time) }?.text
+    }
+
+    /// Notes which text each frame shows highlighted. The same text again is
+    /// an old selection seen during another drag, not a new one, unless it is
+    /// the end of the same double or triple click.
+    static func withHighlights(_ frames: [Frame], texts: [Int: String]) -> [Frame] {
+        var result = frames
+        var last: Int?
+        for index in frames.indices {
+            guard let text = texts[index], let selecting = frames[index].selecting else { continue }
+            if let last, result[last].highlight == text, selecting.since > result[last].time { continue }
+            result[index].highlight = text
+            last = index
+        }
+        return result
+    }
+
+    /// The clicks that weren't just part of selecting text.
+    static func clicks(_ clicks: [ClickTarget], outsideHighlightsIn frames: [Frame]) -> [ClickTarget] {
+        let spans = frames.compactMap { frame in
+            frame.isHighlight ? frame.selecting.map { $0.since - 0.1...max(frame.time, $0.since) } : nil
+        }
+        return clicks.filter { click in !spans.contains { $0.contains(click.time) } }
+    }
+
+    /// Whether the line of text at the pointer says more than is known: not
+    /// for a click on something with a name, a drawing or a highlight.
+    static func wantsNearby(_ frame: Frame, clicks: [ClickTarget]) -> Bool {
+        guard frame.pointer != nil, !frame.isDrawing, !frame.isHighlight else { return false }
+        guard let target = clickTarget(for: frame, in: clicks) else { return true }
+        return target.app != colorSamplerApp && !target.description.contains("“")
     }
 
     // MARK: - Context
@@ -653,6 +754,24 @@ enum ExplainSupport {
         return result
     }
 
+    /// Puts each Explain pause right where recording stopped and resumed:
+    /// after everything before the pause, and before any sentence spoken after resuming.
+    static func withPauses(_ entries: [Entry], frames: [Frame], pauses: [PauseEvent]) -> [Entry] {
+        var result = entries
+        for pause in pauses.sorted(by: { $0.time < $1.time }) {
+            let before = result.lastIndex { entry in
+                switch entry {
+                case .speech(let segment):
+                    return (segment.start + segment.end) / 2 < pause.time
+                default:
+                    return (time(of: entry, frames: frames) ?? .infinity) <= pause.time + 0.05
+                }
+            }
+            result.insert(.pause(pause), at: before.map { $0 + 1 } ?? 0)
+        }
+        return result
+    }
+
     private static func time(of entry: Entry, frames: [Frame]) -> Double? {
         switch entry {
         case .speech(let segment): return segment.start
@@ -660,8 +779,22 @@ enum ExplainSupport {
         case .place(let change): return change.time
         case .color(let pick): return pick.time
         case .note(let note): return note.time
+        case .pause(let pause): return pause.time
         case .click(let click): return click.time
         }
+    }
+
+    static func pauseDuration(_ seconds: Double) -> String {
+        let whole = max(1, Int(seconds.rounded()))
+        if whole < 60 { return "\(whole)s" }
+        let minutes = whole / 60
+        let rest = whole % 60
+        return rest == 0 ? "\(minutes)m" : "\(minutes)m \(rest)s"
+    }
+
+    static func pauseLine(_ pause: PauseEvent) -> String {
+        guard let duration = pause.duration else { return "Explain: paused recording" }
+        return "Explain: paused recording for \(pauseDuration(duration)), then resumed"
     }
 
     static func clickLine(_ target: ClickTarget, currentApp: String?) -> String {
@@ -739,7 +872,7 @@ enum ExplainSupport {
     static let picturesHeader = """
         - {3} in a sentence marks the word I was saying when picture 3 was taken. A red ring shows my pointer, a filled \
         ring a click.
-        - Before you start, open the pictures labelled drawing, click or pointing that go with what I ask for. The \
+        - Before you start, open the pictures labelled drawing, highlight, click or pointing that go with what I ask for. The \
         others only show what was on screen.
         - What is on screen can have nothing to do with what I'm saying. Then go by my words. Explain's own recording \
         bar (the pill at the bottom) is never in the pictures.
@@ -751,7 +884,10 @@ enum ExplainSupport {
         """
     static let drawingHeader = "- Red lines are marks I drew on the screen to point at something."
     static let contextHeader = "- “In:” is the app, window and web page in front from then on; “Clicked:” is what I clicked, as the app reports it."
+    static let highlightHeader = "- “Highlighted:” is text I selected with the mouse: usually exactly what I'm talking about. It can be read off the picture, so a letter may be wrong."
+    static let nearbyHeader = "- “Clicked near:” and “Pointer near:” give the line of text at my pointer, read off the picture. A pointer can also just be resting there."
     static let colorHeader = "- “Picked color:” lines are colors I picked off the screen with a color picker at that moment."
+    static let pauseHeader = "- “Explain: paused recording …” marks where I paused Explain itself (time and voice skipped that stretch)."
 
     /// " “Timeline:” lines are what Timeline noted at that moment." for the apps that added notes.
     static func notesHeader(apps: [String]) -> String {
@@ -769,9 +905,14 @@ enum ExplainSupport {
                          morePictures: String? = nil, language: ExplainLanguage = .english) -> String {
         let hasContext = !clicks.isEmpty || !places.isEmpty
         let hasColors = entries.contains { if case .color = $0 { return true }; return false }
+        let hasPauses = entries.contains { if case .pause = $0 { return true }; return false }
         let hasDrawing = entries.contains { entry in
             if case .frame(let index) = entry { return frames[index].isDrawing }
             return false
+        }
+        let listed = entries.compactMap { entry -> Frame? in
+            if case .frame(let index) = entry { return frames[index] }
+            return nil
         }
         var noteApps: [String] = []
         for entry in entries {
@@ -791,14 +932,18 @@ enum ExplainSupport {
         if !shown.isEmpty { lines.append(picturesHeader) }
         if hasDrawing { lines.append(drawingHeader) }
         if hasContext { lines.append(contextHeader) }
+        if listed.contains(where: \.isHighlight) { lines.append(highlightHeader) }
+        if listed.contains(where: { $0.nearby != nil }) { lines.append(nearbyHeader) }
         if hasColors { lines.append(colorHeader) }
         if !noteApps.isEmpty { lines.append(notesHeader(apps: noteApps)) }
+        if hasPauses { lines.append(pauseHeader) }
         if hasSpeech { lines.append(namesHeader) }
         if let morePictures { lines.append("- In-between moments, if you need one: \(morePictures) (named by their time).") }
         if let noSpeechNote { lines += ["", noSpeechNote] }
         lines.append("")
         var lastWasSpeech = false
         var currentApp: String?
+        var lastNearby: String?
         for (position, entry) in entries.enumerated() {
             switch entry {
             case .speech(let segment):
@@ -816,12 +961,19 @@ enum ExplainSupport {
                     isPointingWord($0.text, language: language) && abs($0.end - frame.time) <= 0.6
                 }
                 let label = "\((shown.firstIndex(of: index) ?? 0) + 1), \(timestamp(frame.time))"
-                    + (frame.isClick ? " click" : frame.isDrawing ? " drawing" : isPointing ? " pointing" : "")
+                    + (frame.isHighlight ? " highlight" : frame.isClick ? " click" : frame.isDrawing ? " drawing" : isPointing ? " pointing" : "")
                 lines.append("![\(label)](\(framePath(index)))")
                 // The picker's loupe says nothing; its "Picked color:" line does.
-                if let target = clickTarget(for: frame, in: clicks), target.app != colorSamplerApp {
+                if let highlight = frame.highlight {
+                    lines.append("Highlighted: “\(highlight)”")
+                } else if let nearby = frame.nearby {
+                    if frame.isClick || nearby != lastNearby {
+                        lines.append("\(frame.isClick ? "Clicked" : "Pointer") near: “\(nearby)”")
+                    }
+                } else if let target = clickTarget(for: frame, in: clicks), target.app != colorSamplerApp {
                     lines.append(clickLine(target, currentApp: currentApp))
                 }
+                lastNearby = frame.nearby
                 lines.append("")
                 lastWasSpeech = false
             case .color(let pick):
@@ -841,6 +993,11 @@ enum ExplainSupport {
             case .note(let note):
                 if lines.last != "" { lines.append("") }
                 lines.append("\(note.app): \(note.text)")
+                lines.append("")
+                lastWasSpeech = false
+            case .pause(let pause):
+                if lines.last != "" { lines.append("") }
+                lines.append(pauseLine(pause))
                 lines.append("")
                 lastWasSpeech = false
             case .place(let change):
@@ -870,6 +1027,52 @@ enum ExplainSupport {
     }()
 }
 
+/// How long one pen line stays on screen: it fades 3 s after it is drawn. Drawn
+/// with Shift down it sticks until Shift is let go; that clears every line at
+/// once, but never before the picture taken just after a stroke.
+struct ExplainInk {
+    static let holdTime: TimeInterval = 3
+    static let fadeTime: TimeInterval = 0.5
+    /// Quicker when Shift is let go.
+    static let letGoFadeTime: TimeInterval = 0.2
+    /// The picture of a stroke is taken 0.25 s after it ends.
+    static let captureTime: TimeInterval = 0.3
+
+    private var sticks: Bool
+    private var letGoAt: TimeInterval?
+    /// Nil while the line is still being drawn.
+    var ended: TimeInterval?
+
+    init(sticks: Bool = false) { self.sticks = sticks }
+
+    /// Waits for Shift to be let go.
+    var isStuck: Bool { sticks && letGoAt == nil }
+    var isLetGo: Bool { letGoAt != nil }
+
+    /// Shift is down while the line is being drawn.
+    mutating func stick() {
+        sticks = true
+        letGoAt = nil
+    }
+
+    mutating func letGo(at now: TimeInterval) {
+        if letGoAt == nil { letGoAt = now }
+    }
+
+    /// When it starts to fade; nil while it is drawn or sticks.
+    var fadeStart: TimeInterval? {
+        guard let ended else { return nil }
+        let own = sticks ? nil : ended + Self.holdTime
+        guard let letGoAt else { return own }
+        return min(own ?? .infinity, max(letGoAt, ended + Self.captureTime))
+    }
+
+    func alpha(at now: TimeInterval) -> Double {
+        guard let fadeStart else { return 1 }
+        return min(1, max(0, 1 - (now - fadeStart) / (isLetGo ? Self.letGoFadeTime : Self.fadeTime)))
+    }
+}
+
 /// The key held to draw on the screen while Explain records, or none.
 enum ExplainPenKey: String, CaseIterable, Identifiable {
     case option
@@ -888,12 +1091,22 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The modifier that must be held alone; nil when the pen is off.
+    /// The modifier that must be held (alone or with Shift); nil when the pen is off.
     var flags: NSEvent.ModifierFlags? {
         switch self {
         case .option: return .option
         case .control: return .control
         case .command: return .command
+        case .off: return nil
+        }
+    }
+
+    /// Short modifier glyph for tooltips; nil when Off.
+    var symbol: String? {
+        switch self {
+        case .option: return "⌥"
+        case .control: return "⌃"
+        case .command: return "⌘"
         case .off: return nil
         }
     }
@@ -906,22 +1119,30 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
     static let toggleKeyCode: Int64 = 2 // kVK_ANSI_D
     /// How the toggle is shown in the recording bar and Settings.
     static let toggleShortcut = "⇧D"
+    /// `⇧S` pauses and resumes while recording.
+    static let pauseKeyCode: Int64 = 1 // kVK_ANSI_S
+    /// How the pause shortcut is shown in the recording bar and Settings.
+    static let pauseShortcut = "⇧S"
 
     enum KeyAction: Equatable {
-        /// Not the pen's key: let it through.
+        /// Not an Explain shortcut: let it through.
         case pass
         /// Turn the pen on or off (and take the key, if that worked).
         case toggle
-        /// A held ⇧D's repeat: take it again only if the press was taken.
+        /// Pause or resume the recording.
+        case pause
+        /// A held shortcut's repeat: take it again only if the press was taken.
         case repeatLast
     }
 
-    /// ⇧D (Shift and nothing else) toggles; plain D, D with ⌘ ⌃ or ⌥, or ⇧D
-    /// while typing in a text box is an ordinary key. Caps Lock doesn't matter.
+    /// ⇧D / ⇧S (Shift and nothing else) fire their action; plain D/S, with ⌘ ⌃
+    /// or ⌥, or while typing in a text box is an ordinary key. Caps Lock doesn't matter.
     static func action(code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) -> KeyAction {
         let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-        guard code == toggleKeyCode, flags.intersection(modifiers) == .maskShift, !typing else { return .pass }
-        return isRepeat ? .repeatLast : .toggle
+        guard flags.intersection(modifiers) == .maskShift, !typing else { return .pass }
+        if code == toggleKeyCode { return isRepeat ? .repeatLast : .toggle }
+        if code == pauseKeyCode { return isRepeat ? .repeatLast : .pause }
+        return .pass
     }
 
     /// How recently a key must have been typed for ⇧D to type too.
