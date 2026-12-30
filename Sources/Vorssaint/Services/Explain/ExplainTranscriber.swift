@@ -5,7 +5,8 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Turns the recorded voice into timed words with Apple's on-device speech
+/// Turns the recorded voice into timed words: with Whisper where it is
+/// installed (`ExplainWhisper`), else with Apple's on-device speech
 /// models (macOS 26+). Nothing leaves the Mac. English goes through
 /// `SpeechTranscriber`; a language it lacks (Danish) through
 /// `DictationTranscriber`. A missing model is downloaded the first time.
@@ -22,7 +23,15 @@ enum ExplainTranscriber {
         }
     }
 
-    static func words(in audio: URL, language: ExplainLanguage) async throws -> [ExplainSupport.Word] {
+    /// `prompt` holds the names and words to expect; only Whisper listens to it.
+    static func words(in audio: URL, language: ExplainLanguage, prompt: String) async throws -> [ExplainSupport.Word] {
+        if ExplainWhisper.isInstalled {
+            do {
+                return try await ExplainWhisper.words(in: audio, language: language, prompt: prompt)
+            } catch {
+                NSLog("Vorssaint Explain: Whisper failed, using Apple's speech model: %@", error.localizedDescription)
+            }
+        }
         guard #available(macOS 26, *) else { throw Failure.unavailable }
         return try await transcribe(audio, language: language)
     }

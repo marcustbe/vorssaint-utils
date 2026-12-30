@@ -686,6 +686,7 @@ enum DefaultsKey {
     static let captureExplainLanguage = "captureExplainLanguage"   // ExplainLanguage raw value
     static let captureExplainPenKey = "captureExplainPenKey"   // ExplainPenKey raw value
     static let captureExplainMutesSound = "captureExplainMutesSound"
+    static let captureExplainWords = "captureExplainWords"   // names and words the speech model should know, by comma
     static let captureSaveFolder = "captureSaveFolder"          // path, "" = ~/Pictures/Skærmbilleder
     static let captureShutterSound = "captureShutterSound"
     static let wallpaperApplyAllDisplays = "wallpaperApplyAllDisplays"
@@ -2040,6 +2041,7 @@ enum Defaults {
         DefaultsKey.captureExplainLanguage: ExplainLanguage.english.rawValue,
         DefaultsKey.captureExplainPenKey: ExplainPenKey.option.rawValue,
         DefaultsKey.captureExplainMutesSound: true,
+        DefaultsKey.captureExplainWords: "Vorssaint, Explain, Ghost, Timeline, Outlier, Intent, Aside, Capture, Claude, Codex",
         DefaultsKey.captureSaveFolder: "",
         DefaultsKey.captureShutterSound: true,
         DefaultsKey.wallpaperApplyAllDisplays: true,

@@ -3,27 +3,32 @@
 
 import AppKit
 
-/// Takes `⇧D` (pen) and `⇧S` (pause/resume) while Explain records. Runs on its
+/// Takes `⇧D` (pen), `⇧T` (text) and `⇧S` (pause/resume) while Explain records. Runs on its
 /// own thread, not the main one: while the main thread is busy (frames, speech)
 /// a main-thread tap is late or gets switched off by macOS, and then the key
 /// reaches the app in front and types there.
 final class ExplainPenKeyTap: @unchecked Sendable {
     /// Called on the main thread when ⇧D turns the pen on or off.
     private let onToggle: @MainActor () -> Void
+    /// Called on the main thread when ⇧T turns the text tool on or off.
+    private let onText: @MainActor () -> Void
     /// Called on the main thread when ⇧S pauses or resumes recording.
     private let onPause: @MainActor () -> Void
     private let lock = NSLock()
     private var penEnabled = false
     private var pauseEnabled = false
     private var textBoxFocused = false
+    private var typingOnScreen = false
     private var lastTyped: TimeInterval = -.infinity
     /// The key code of the last shortcut press taken, so its key repeats are swallowed too.
     private var tookLastCode: Int64?
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
 
-    init(onToggle: @escaping @MainActor () -> Void, onPause: @escaping @MainActor () -> Void = {}) {
+    init(onToggle: @escaping @MainActor () -> Void, onText: @escaping @MainActor () -> Void = {},
+         onPause: @escaping @MainActor () -> Void = {}) {
         self.onToggle = onToggle
+        self.onText = onText
         self.onPause = onPause
     }
 
@@ -72,7 +77,7 @@ final class ExplainPenKeyTap: @unchecked Sendable {
         if let loop { CFRunLoopStop(loop) }
     }
 
-    /// Off while paused: then ⇧D is an ordinary key.
+    /// Off while paused: then ⇧D and ⇧T are ordinary keys.
     func setEnabled(_ value: Bool) { lock.withLock { penEnabled = value } }
 
     /// Stays on while paused so ⇧S can resume.
@@ -80,7 +85,10 @@ final class ExplainPenKeyTap: @unchecked Sendable {
 
     func setTextBoxFocused(_ value: Bool) { lock.withLock { textBoxFocused = value } }
 
-    private enum Outcome { case pass, swallow, toggle, pause }
+    /// Every key types while words are written on the screen (`ExplainTextBox`).
+    func setTypingOnScreen(_ value: Bool) { lock.withLock { typingOnScreen = value } }
+
+    private enum Outcome { case pass, swallow, toggle, text, pause }
 
     /// True swallows the key.
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
@@ -94,15 +102,18 @@ final class ExplainPenKeyTap: @unchecked Sendable {
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         let now = ProcessInfo.processInfo.systemUptime
         let outcome: Outcome = lock.withLock {
-            let typing = ExplainPenKey.isTyping(textBoxFocused: textBoxFocused, sinceLastKey: now - lastTyped)
+            let typing = typingOnScreen || ExplainPenKey.isTyping(textBoxFocused: textBoxFocused, sinceLastKey: now - lastTyped)
             switch ExplainPenKey.action(code: code, flags: flags, isRepeat: isRepeat, typing: typing) {
             case .toggle:
                 tookLastCode = penEnabled ? code : nil
                 if penEnabled { return .toggle }
+            case .text:
+                tookLastCode = penEnabled ? code : nil
+                if penEnabled { return .text }
             case .pause:
                 tookLastCode = pauseEnabled ? code : nil
                 if pauseEnabled { return .pause }
-            // Holding ⇧D or ⇧S doesn't flicker.
+            // Holding a shortcut doesn't flicker.
             case .repeatLast:
                 if tookLastCode == code { return .swallow }
             case .pass:
@@ -116,6 +127,9 @@ final class ExplainPenKeyTap: @unchecked Sendable {
         case .swallow: return true
         case .toggle:
             DispatchQueue.main.async { [onToggle] in MainActor.assumeIsolated { onToggle() } }
+            return true
+        case .text:
+            DispatchQueue.main.async { [onText] in MainActor.assumeIsolated { onText() } }
             return true
         case .pause:
             DispatchQueue.main.async { [onPause] in MainActor.assumeIsolated { onPause() } }

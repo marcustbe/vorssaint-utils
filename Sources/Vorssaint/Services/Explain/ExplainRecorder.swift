@@ -45,6 +45,13 @@ final class ExplainRecorder {
     static let limitWarning: TimeInterval = 60
 
     private let pen = ExplainPen()
+    /// Pen or text, kept over a pause.
+    private var tools = ExplainTools() {
+        didSet {
+            pen.tool = tools.current
+            toolbar.model.isTextOn = tools.current == .text
+        }
+    }
     /// Mutes the sound output while recording (Settings › Capture).
     private let outputMute = ExplainOutputMute()
     let toolbar = ExplainToolbar()
@@ -275,10 +282,17 @@ final class ExplainRecorder {
             guard let self, self.state == .recording, self.clock?.isPaused == false else { return }
             self.handle(.pen)
         }
+        pen.onTextKey = { [weak self] in
+            guard let self, self.state == .recording, self.clock?.isPaused == false else { return }
+            self.handle(.text)
+        }
+        pen.onText = { [weak self] words, point in self?.typed(words, at: point, sampler: sampler) }
+        pen.onTextCancelled = { [weak self] in self?.tools.putAway() }
         pen.onPauseKey = { [weak self] in
             guard let self, self.state == .recording else { return }
             self.handle(.pause)
         }
+        tools = ExplainTools()
         pen.show()
         pen.toggleKeyEnabled = true
         pen.pauseKeyEnabled = true
@@ -362,6 +376,17 @@ final class ExplainRecorder {
         journal?.note(note)
     }
 
+    /// Words he typed on the screen: a line in the text and a picture with them.
+    private func typed(_ words: String, at point: CGPoint, sampler: ExplainFrameSampler) {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        guard state == .recording, let time = clock?.time(at: uptime) else { return }
+        // After its picture.
+        let note = ExplainSupport.typedNote(words, at: time)
+        appNotes.append(note)
+        journal?.note(note)
+        sampler.typed(at: point, uptime: uptime)
+    }
+
     /// Tells other apps the take ended: `outcome` is saved, discarded, restarted or failed.
     private func announceEnd(_ outcome: String, file: URL? = nil) {
         guard let takeID else { return }
@@ -406,9 +431,10 @@ final class ExplainRecorder {
         switch action {
         case .stop: stop()
         case .newChat(let project): stop(sendingTo: .some(project))
-        case .choosingChat: pen.isLatched = false
+        case .choosingChat: tools.putAway()
         case .pause: setPaused(!(clock?.isPaused ?? false))
-        case .pen: pen.isLatched.toggle()
+        case .pen: tools.tap(.pen)
+        case .text: tools.tap(.text)
         case .restart: restart()
         case .discard: discard()
         }
@@ -418,6 +444,8 @@ final class ExplainRecorder {
     /// text skips the paused stretch, like the voice file does.
     private func setPaused(_ paused: Bool) {
         guard let clock, clock.isPaused != paused else { return }
+        // Before the clock stops, so the words land in the take.
+        if paused { tools.pause() }
         let now = ProcessInfo.processInfo.systemUptime
         if paused {
             let recordingTime = clock.elapsed(at: now)
@@ -426,7 +454,6 @@ final class ExplainRecorder {
             pauseEvents.append(.init(time: recordingTime, duration: nil))
             journal?.pause(at: recordingTime)
             audio?.pause()
-            pen.isLatched = false
             pen.toggleKeyEnabled = false
         } else {
             let pausedFor = pausedAtUptime.map { max(0, now - $0) }
@@ -441,6 +468,7 @@ final class ExplainRecorder {
             if let pausedFor { journal?.resume(at: recordingTime, pausedFor: pausedFor) }
             audio?.resume()
             pen.toggleKeyEnabled = true
+            tools.resume()
         }
         toolbar.model.isPaused = paused
     }
@@ -558,6 +586,7 @@ final class ExplainRecorder {
     /// being pasted (inner nil: where it belongs).
     private func stop(sendingTo newChat: ExplainGhost.Project?? = nil) {
         guard state == .recording, let work = workFolder else { return }
+        pen.finishTyping()
         state = .processing
         toolbar.model.isSaving = true
         // Not when he picked the project himself.
@@ -622,7 +651,11 @@ final class ExplainRecorder {
             note = "(My voice is in voice.m4a next to this file; it wasn’t turned into text.)"
         } else if let voice, FileManager.default.fileExists(atPath: voice.path) {
             do {
-                let words = try await ExplainTranscriber.words(in: voice, language: language)
+                let words = try await ExplainTranscriber.words(
+                    in: voice, language: language,
+                    prompt: ExplainSupport.speechPrompt(
+                        names: UserDefaults.standard.string(forKey: DefaultsKey.captureExplainWords) ?? "",
+                        windows: places.compactMap(\.place.window), typed: notes, language: language))
                 segments = ExplainSupport.sentences(from: words)
                 if segments.isEmpty {
                     // .some: the mic sent only digital silence the whole take.
@@ -979,6 +1012,12 @@ final class ExplainFrameSampler: @unchecked Sendable {
     /// Just after a pen stroke, so the line is in the frame.
     func drawing(at point: CGPoint, uptime: TimeInterval, inkCleared: Bool) {
         queue.async { self.capture(at: point, uptime: uptime, isClick: false, isDrawing: true, inkCleared: inkCleared) }
+    }
+
+    /// Words were just typed on the screen. Waits for the picture: a pause may
+    /// follow at once, and nothing is taken after it.
+    func typed(at point: CGPoint, uptime: TimeInterval) {
+        queue.sync { self.capture(at: point, uptime: uptime, isClick: false, isDrawing: true) }
     }
 
     /// Just after a drag or double click from `start`, which began at `since`.

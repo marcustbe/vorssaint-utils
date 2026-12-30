@@ -877,7 +877,29 @@ enum ExplainSupport {
         - What is on screen can have nothing to do with what I'm saying. Then go by my words. Explain's own recording \
         bar (the pill at the bottom) is never in the pictures.
         """
-    /// Apple's speech model takes no word list (tried 2026-12-28), so the reader gets it.
+    /// What Whisper is told to expect: that both languages are spoken, the
+    /// names in Settings, the windows he had in front and the words he typed on
+    /// the screen. It only reads the end of a long prompt, so what matters most
+    /// comes last and the windows are kept short.
+    static func speechPrompt(names: String, windows: [String], typed: [AppNote], language: ExplainLanguage) -> String {
+        func flat(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        var titles: [String] = []
+        for title in windows.reversed().map(flat) where (3...60).contains(title.count) && !titles.contains(title) {
+            titles.append(title)
+            if titles.count == 6 { break }
+        }
+        let lead = language == .danish
+            ? "Jeg taler dansk med engelske ord ind imellem, som timeline, hook, review, cut."
+            : "I speak English with Danish words in between, like på dansk, virksomhed, ikke, også."
+        let named = names.split { $0 == "," || $0.isNewline }.map { flat(String($0)) }.filter { !$0.isEmpty }
+        let written = typed.filter { $0.app == typedLabel }.suffix(12).map { $0.text.trimmingCharacters(in: ["“", "”"]) }
+        return ([lead] + [titles.reversed(), named, written].filter { !$0.isEmpty }.map { $0.joined(separator: ", ") + "." })
+            .joined(separator: " ")
+    }
+
+    /// Apple's speech model takes no word list (tried 2026-12-28 and 2026-12-29), and Whisper misses some too, so the reader gets it.
     static let namesHeader = """
         - Speech-to-text gets names wrong. My apps are Vorssaint (often “Versan”, “Versant”), its Explain, Ghost, \
         Intent, Timeline, Outlier, Aside and Capture; I also talk about Claude and Codex.
@@ -888,6 +910,14 @@ enum ExplainSupport {
     static let nearbyHeader = "- “Clicked near:” and “Pointer near:” give the line of text at my pointer, read off the picture. A pointer can also just be resting there."
     static let colorHeader = "- “Picked color:” lines are colors I picked off the screen with a color picker at that moment."
     static let pauseHeader = "- “Explain: paused recording …” marks where I paused Explain itself (time and voice skipped that stretch)."
+
+    /// The "app" of a note that holds words he typed on the screen.
+    static let typedLabel = "Typed on the screen"
+    static let typedHeader = "- “\(typedLabel):” is what I wrote on the screen myself with Explain's text tool (the red box in the picture). It is spelled the way I mean it, so trust it over the speech-to-text."
+
+    static func typedNote(_ words: String, at time: Double) -> AppNote {
+        AppNote(time: time, app: typedLabel, text: "“\(words.replacingOccurrences(of: "\n", with: " "))”")
+    }
 
     /// " “Timeline:” lines are what Timeline noted at that moment." for the apps that added notes.
     static func notesHeader(apps: [String]) -> String {
@@ -916,7 +946,7 @@ enum ExplainSupport {
         }
         var noteApps: [String] = []
         for entry in entries {
-            if case .note(let note) = entry, !noteApps.contains(note.app) { noteApps.append(note.app) }
+            if case .note(let note) = entry, note.app != typedLabel, !noteApps.contains(note.app) { noteApps.append(note.app) }
         }
         // Pictures are numbered as their files are.
         let shown = entries.compactMap { entry -> Int? in
@@ -935,6 +965,9 @@ enum ExplainSupport {
         if listed.contains(where: \.isHighlight) { lines.append(highlightHeader) }
         if listed.contains(where: { $0.nearby != nil }) { lines.append(nearbyHeader) }
         if hasColors { lines.append(colorHeader) }
+        if entries.contains(where: { if case .note(let note) = $0 { return note.app == typedLabel }; return false }) {
+            lines.append(typedHeader)
+        }
         if !noteApps.isEmpty { lines.append(notesHeader(apps: noteApps)) }
         if hasPauses { lines.append(pauseHeader) }
         if hasSpeech { lines.append(namesHeader) }
@@ -1073,6 +1106,29 @@ struct ExplainInk {
     }
 }
 
+/// What the mouse does while Explain records, when it isn't just clicking.
+enum ExplainTool: Equatable { case pen, text }
+
+/// Which tool is on. Pausing the recording puts it away, and it comes back by
+/// itself when the recording goes on (2026-12-29: he pauses Explain to watch
+/// the video, then draws on).
+struct ExplainTools: Equatable {
+    private(set) var current: ExplainTool?
+    private var kept: ExplainTool?
+
+    /// A button or shortcut: on, off, or over from the other tool.
+    mutating func tap(_ tool: ExplainTool) { current = current == tool ? nil : tool }
+    mutating func putAway() { current = nil }
+    mutating func pause() {
+        kept = current
+        current = nil
+    }
+    mutating func resume() {
+        current = kept
+        kept = nil
+    }
+}
+
 /// The key held to draw on the screen while Explain records, or none.
 enum ExplainPenKey: String, CaseIterable, Identifiable {
     case option
@@ -1119,6 +1175,10 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
     static let toggleKeyCode: Int64 = 2 // kVK_ANSI_D
     /// How the toggle is shown in the recording bar and Settings.
     static let toggleShortcut = "⇧D"
+    /// `⇧T` turns the text tool on and off while recording.
+    static let textKeyCode: Int64 = 17 // kVK_ANSI_T
+    /// How the text shortcut is shown in the recording bar and Settings.
+    static let textShortcut = "⇧T"
     /// `⇧S` pauses and resumes while recording.
     static let pauseKeyCode: Int64 = 1 // kVK_ANSI_S
     /// How the pause shortcut is shown in the recording bar and Settings.
@@ -1129,18 +1189,21 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
         case pass
         /// Turn the pen on or off (and take the key, if that worked).
         case toggle
+        /// Turn the text tool on or off.
+        case text
         /// Pause or resume the recording.
         case pause
         /// A held shortcut's repeat: take it again only if the press was taken.
         case repeatLast
     }
 
-    /// ⇧D / ⇧S (Shift and nothing else) fire their action; plain D/S, with ⌘ ⌃
+    /// ⇧D / ⇧T / ⇧S (Shift and nothing else) fire their action; the plain letter, with ⌘ ⌃
     /// or ⌥, or while typing in a text box is an ordinary key. Caps Lock doesn't matter.
     static func action(code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) -> KeyAction {
         let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
         guard flags.intersection(modifiers) == .maskShift, !typing else { return .pass }
         if code == toggleKeyCode { return isRepeat ? .repeatLast : .toggle }
+        if code == textKeyCode { return isRepeat ? .repeatLast : .text }
         if code == pauseKeyCode { return isRepeat ? .repeatLast : .pause }
         return .pass
     }

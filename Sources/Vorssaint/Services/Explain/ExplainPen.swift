@@ -9,7 +9,8 @@ import AppKit
 /// each stroke) and fade a few seconds later. Lines drawn
 /// with Shift down stick until Shift is let go, which clears every line; see
 /// `ExplainInk`. Without the pen active every click goes to the app underneath
-/// as usual.
+/// as usual. The text tool (`⇧T`) types words on the screen instead, where a
+/// click lands (`ExplainTextBox`).
 ///
 /// The ink panels never take the mouse: while the pen is on, an event tap
 /// takes only left-button presses and drags (and draws them), so a
@@ -39,17 +40,31 @@ final class ExplainPen {
     private var modifierTimer: Timer?
     private var armed = false
     /// Whether the pen takes the next left-button press (for the click notes).
-    var isArmed: Bool { armed }
+    var isArmed: Bool { armed || tool == .text }
     /// A press here goes through even with the pen on (the recording bar).
     var passesThrough: ((NSPoint) -> Bool)?
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
+    /// The tap took a press for the text tool, so it takes the release too.
+    private var swallowsPress = false
+    /// The box being typed in, and the kept ones still on screen.
+    private var typingBox: ExplainTextBox?
+    private var keptBoxes: [ExplainTextBox] = []
+    /// Words were kept: what and where (global, top-left origin). They are on
+    /// screen already.
+    var onText: ((String, CGPoint) -> Void)?
+    /// Esc on an empty box: he is done with the text tool.
+    var onTextCancelled: (() -> Void)?
     /// The panel a tap-fed stroke is being drawn on.
     private var strokeView: InkView?
     private var penKey: NSEvent.ModifierFlags?
-    /// On from the toolbar's pen button: draws without holding a key.
-    var isLatched = false {
-        didSet { checkModifier() }
+    /// On from the toolbar or a shortcut: draws or types without holding a key.
+    var tool: ExplainTool? {
+        didSet {
+            guard tool != oldValue else { return }
+            if tool != .text { typingBox?.finish() }
+            checkModifier()
+        }
     }
     /// Whether the pen is there at all (the toolbar's pen button works even
     /// with the hold key set to Off).
@@ -57,9 +72,11 @@ final class ExplainPen {
 
     /// `⇧D`: called to turn the pen on or off.
     var onToggleKey: (() -> Void)?
+    /// `⇧T`: called to turn the text tool on or off.
+    var onTextKey: (() -> Void)?
     /// `⇧S`: called to pause or resume recording.
     var onPauseKey: (() -> Void)?
-    /// Whether ⇧D turns the pen on and off (off while paused).
+    /// Whether ⇧D and ⇧T turn their tool on and off (off while paused).
     var toggleKeyEnabled = false {
         didSet { keyTap?.setEnabled(toggleKeyEnabled) }
     }
@@ -92,6 +109,12 @@ final class ExplainPen {
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let view = InkView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            // Only when the tap couldn't be made and the panels take the mouse.
+            view.onPress = { [weak self, weak panel] point in
+                guard let self, let panel, self.tool == .text else { return false }
+                self.pressText(at: panel.convertPoint(toScreen: point))
+                return true
+            }
             view.onStrokeEnded = { [weak self] in self?.strokeEnded() }
             view.onCleared = { [weak self] in self?.inkCleared = true }
             panel.contentView = view
@@ -102,6 +125,7 @@ final class ExplainPen {
         startTap()
         let keys = ExplainPenKeyTap(
             onToggle: { [weak self] in self?.onToggleKey?() },
+            onText: { [weak self] in self?.onTextKey?() },
             onPause: { [weak self] in self?.onPauseKey?() }
         )
         if keys.start() {
@@ -134,14 +158,63 @@ final class ExplainPen {
         toggleKeyEnabled = false
         pauseKeyEnabled = false
         stopTap()
+        tool = nil
+        keptBoxes.forEach { $0.close() }
+        keptBoxes = []
         clearAllInk()
         inkCleared = false
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         if armed { onArmed?(false) }
         armed = false
-        isLatched = false
     }
+
+    // MARK: - Text
+
+    /// Keeps the words being typed, if there are any (before a pause or the end).
+    func finishTyping() { typingBox?.finish() }
+
+    /// A press with the text tool on: a new box there, or the end of the one
+    /// being typed in. An empty one moves.
+    private func pressText(at point: NSPoint) {
+        if let box = typingBox {
+            let hadWords = !box.words.isEmpty
+            box.onEnd = hadWords ? box.onEnd : nil
+            box.finish()
+            if hadWords { return }
+            typingEnded()
+        }
+        guard let screen = panels.first(where: { $0.frame.contains(point) }) else { return }
+        openBox(at: point, on: screen)
+    }
+
+    private func openBox(at point: NSPoint, on screen: NSPanel) {
+        let box = ExplainTextBox(at: point, on: screen.frame, level: screen.level)
+        box.onEnd = { [weak self, weak box] end in
+            guard let self, let box else { return }
+            self.typingEnded()
+            switch end {
+            case .kept(let words):
+                self.keptBoxes.append(box)
+                self.onText?(words, Self.cocoaPoint(CGPoint(x: box.frame.midX, y: box.frame.midY)))
+            case .dropped: break
+            case .droppedEmpty: self.onTextCancelled?()
+            }
+        }
+        box.onGone = { [weak self, weak box] in self?.keptBoxes.removeAll { $0 === box } }
+        typingBox = box
+        keyTap?.setTypingOnScreen(true)
+        box.open()
+    }
+
+    private func typingEnded() {
+        typingBox = nil
+        keyTap?.setTypingOnScreen(false)
+    }
+
+    var typingBoxForProbe: ExplainTextBox? { typingBox }
+    /// For the headless probe: types on the screen without the real mouse.
+    func pressTextForProbe(at point: NSPoint) { pressText(at: point) }
 
     private func clearAllInk() {
         for panel in panels {
@@ -158,12 +231,17 @@ final class ExplainPen {
             let views = panels.compactMap { $0.contentView as? InkView }
             if views.contains(where: \.hasStuckInk) { views.forEach { $0.letGo() } }
         }
-        let wantsPen = isLatched || (penKey.map { flags.subtracting(.shift) == $0 } ?? false)
+        // Not while typing: ⌥ is part of some letters.
+        let holdsKey = typingBox == nil && (penKey.map { flags.subtracting(.shift) == $0 } ?? false)
+        let wantsPen = tool == .pen || holdsKey
         let drawing = panels.contains { ($0.contentView as? InkView)?.isDrawing == true }
         let shouldArm = wantsPen || drawing
+        if tap == nil {
+            let takesMouse = shouldArm || tool == .text
+            panels.forEach { if $0.ignoresMouseEvents == takesMouse { $0.ignoresMouseEvents = !takesMouse } }
+        }
         guard shouldArm != armed else { return }
         armed = shouldArm
-        if tap == nil { panels.forEach { $0.ignoresMouseEvents = !shouldArm } }
         onArmed?(shouldArm)
     }
 
@@ -216,6 +294,14 @@ final class ExplainPen {
             // A click may have put the caret in a text box (or taken it out).
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.checkFocus() }
             let point = Self.cocoaPoint(location)
+            swallowsPress = false
+            if !armed, tool == .text {
+                // The box itself takes clicks: they move the caret.
+                guard passesThrough?(point) != true, typingBox?.frame.contains(point) != true else { return false }
+                pressText(at: point)
+                swallowsPress = true
+                return true
+            }
             guard armed, passesThrough?(point) != true,
                   let panel = panels.first(where: { $0.frame.contains(point) }),
                   let view = panel.contentView as? InkView else { return false }
@@ -224,6 +310,10 @@ final class ExplainPen {
             checkModifier()
             return true
         case .leftMouseDragged, .leftMouseUp:
+            if swallowsPress {
+                if type == .leftMouseUp { swallowsPress = false }
+                return true
+            }
             guard let view = strokeView, let panel = view.window else { return false }
             let point = view.convert(panel.convertPoint(fromScreen: Self.cocoaPoint(location)), from: nil)
             if type == .leftMouseUp {
@@ -286,6 +376,8 @@ final class ExplainPen {
         }
 
         var onStrokeEnded: (() -> Void)?
+        /// True when the press was for the text tool.
+        var onPress: ((NSPoint) -> Bool)?
         /// Lines started to go because Shift was let go.
         var onCleared: (() -> Void)?
         var hasStuckInk: Bool { strokes.contains { $0.ink.isStuck } }
@@ -297,6 +389,7 @@ final class ExplainPen {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
+            if onPress?(event.locationInWindow) == true { return }
             beginStroke(at: convert(event.locationInWindow, from: nil),
                         sticks: event.modifierFlags.contains(.shift))
         }

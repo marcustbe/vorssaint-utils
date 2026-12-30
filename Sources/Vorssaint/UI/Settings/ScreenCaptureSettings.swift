@@ -243,6 +243,8 @@ private struct CaptureSettingsSection: View {
     @AppStorage(DefaultsKey.captureExplainLanguage) private var explainLanguage = ExplainLanguage.english.rawValue
     @AppStorage(DefaultsKey.captureExplainPenKey) private var explainPenKey = ExplainPenKey.option.rawValue
     @AppStorage(DefaultsKey.captureExplainMutesSound) private var explainMutesSound = true
+    @AppStorage(DefaultsKey.captureExplainWords) private var explainWords = ""
+    @State private var editsExplainWords = false
 
     var body: some View {
         Section {
@@ -270,6 +272,16 @@ private struct CaptureSettingsSection: View {
             Toggle(CaptureStrings.shutterSound, isOn: $shutterSound)
             Picker(CaptureStrings.explainLanguage, selection: $explainLanguage) {
                 ForEach(ExplainLanguage.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            LabeledContent(CaptureStrings.explainWords) {
+                Button(CaptureStrings.explainWordsEdit) { editsExplainWords = true }
+                    .popover(isPresented: $editsExplainWords, arrowEdge: .bottom) {
+                        TextField(CaptureStrings.explainWordsHint, text: $explainWords, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(4...10)
+                            .frame(width: 320)
+                            .padding(12)
+                    }
             }
             Picker(CaptureStrings.explainPenKey, selection: $explainPenKey) {
                 ForEach(ExplainPenKey.allCases) { Text($0.title).tag($0.rawValue) }

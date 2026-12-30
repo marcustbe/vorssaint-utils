@@ -348,6 +348,25 @@ enum ExplainTests {
                      && ExplainSupport.notesHeader(apps: ["Timeline"]).contains("“Timeline:” lines are what Timeline noted")
                      && !markdown.contains("noted at that moment"),
                      "the header explains app notes only when there are some")
+        // Words typed on the screen sit under their picture and are explained on their own.
+        let typedFrames = [ExplainSupport.Frame(time: 4.3, pointer: .zero, isClick: false, signature: screen(40), isDrawing: true)]
+        let typedText = ExplainSupport.markdown(
+            entries: ExplainSupport.withNotes(ExplainSupport.entries(frames: typedFrames, segments: sentences),
+                                              frames: typedFrames, notes: [ExplainSupport.typedNote("får\nos", at: 4.3)]),
+            frames: typedFrames, duration: 5, framePath: { "/x/\($0).jpg" }, noSpeechNote: nil)
+        suite.expect(typedText.contains(" drawing](/x/0.jpg)\n\nTyped on the screen: “får os”"),
+                     "typed words follow their picture (\(typedText))")
+        suite.expect(typedText.contains(ExplainSupport.typedHeader) && !typedText.contains("noted at that moment")
+                     && !noteText.contains(ExplainSupport.typedHeader),
+                     "the header explains typed words only when there are some")
+        // What the speech model is told to expect.
+        let prompt = ExplainSupport.speechPrompt(
+            names: "Vorssaint, Jeppe,\n Bob  Proctor,", windows: ["Hook 07 - Konkurs i morgen", "Hook 01", "Hook 07 - Konkurs i morgen", String(repeating: "x", count: 80)],
+            typed: [ExplainSupport.typedNote("får", at: 1), appNotes[0]], language: .english)
+        suite.expect(prompt.hasSuffix("ikke, også. Hook 01, Hook 07 - Konkurs i morgen. Vorssaint, Jeppe, Bob Proctor. får."),
+                     "windows, names and typed words, most telling last, no repeats or other apps' notes (\(prompt))")
+        suite.expect(ExplainSupport.speechPrompt(names: "", windows: [], typed: [], language: .danish).hasPrefix("Jeg taler dansk"),
+                     "a Danish recording is told so")
         // Explain pause/resume markers sit between speech before and after the pause.
         let pauseEvents = [
             ExplainSupport.PauseEvent(time: 2.0, duration: 18.4),
@@ -390,10 +409,28 @@ enum ExplainTests {
                      "pen key exposes its short modifier symbol")
         let d = ExplainPenKey.toggleKeyCode
         let s = ExplainPenKey.pauseKeyCode
+        let t = ExplainPenKey.textKeyCode
         let action = { (code: Int64, flags: CGEventFlags, isRepeat: Bool, typing: Bool) in
             ExplainPenKey.action(code: code, flags: flags, isRepeat: isRepeat, typing: typing)
         }
         suite.expect(action(d, .maskShift, false, false) == .toggle, "Shift+D turns the pen on and off")
+        suite.expect(action(t, .maskShift, false, false) == .text && action(t, .maskShift, true, false) == .repeatLast
+                     && action(t, [], false, false) == .pass && action(t, .maskShift, false, true) == .pass
+                     && action(t, [.maskShift, .maskCommand], false, false) == .pass,
+                     "Shift+T turns the text tool on and off, and types while typing")
+        var tools = ExplainTools()
+        tools.tap(.pen)
+        tools.pause()
+        suite.expect(tools.current == nil, "a pause puts the pen away")
+        tools.resume()
+        suite.expect(tools.current == .pen, "the pen is back when the recording goes on")
+        tools.tap(.text)
+        suite.expect(tools.current == .text, "text takes over from the pen")
+        tools.pause(); tools.resume()
+        suite.expect(tools.current == .text, "text comes back after a pause too")
+        tools.tap(.text)
+        tools.pause(); tools.resume()
+        suite.expect(tools.current == nil, "a tool he turned off stays off after a pause")
         suite.expect(action(s, .maskShift, false, false) == .pause, "Shift+S pauses and resumes recording")
         suite.expect(action(s, [], false, false) == .pass, "plain S is an ordinary key")
         suite.expect(action(s, [.maskShift, .maskAlphaShift], false, false) == .pause, "Caps Lock doesn't stop Shift+S")

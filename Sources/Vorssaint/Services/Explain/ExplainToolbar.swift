@@ -54,7 +54,7 @@ final class ExplainClock: @unchecked Sendable {
 @MainActor
 final class ExplainToolbar {
     enum Action: Equatable {
-        case stop, pause, pen, restart, discard
+        case stop, pause, pen, text, restart, discard
         /// Stop and start a new Ghost chat (nil: in the project open there).
         case newChat(ExplainGhost.Project?)
         /// The project menu is about to open.
@@ -66,6 +66,7 @@ final class ExplainToolbar {
         var elapsed: TimeInterval = 0 { didSet { if elapsed != oldValue { onChange?() } } }
         var isPaused = false { didSet { if isPaused != oldValue { onChange?() } } }
         var isPenOn = false { didSet { if isPenOn != oldValue { onChange?() } } }
+        var isTextOn = false { didSet { if isTextOn != oldValue { onChange?() } } }
         var canDraw = true { didSet { if canDraw != oldValue { onChange?() } } }
         /// After stop, while the voice is turned into text.
         var isSaving = false { didSet { if isSaving != oldValue { onChange?() } } }
@@ -120,10 +121,11 @@ final class ExplainToolbar {
     private var chatButton: BarButton?
     private var pauseButton: BarButton?
     private var penButton: BarButton?
+    private var textButton: BarButton?
     private var restartButton: BarButton?
     private var discardButton: BarButton?
     private var buttons: [BarButton] {
-        [stopButton, chatButton, pauseButton, penButton, restartButton, discardButton].compactMap { $0 }
+        [stopButton, chatButton, pauseButton, penButton, textButton, restartButton, discardButton].compactMap { $0 }
     }
     private var widthLink: CADisplayLink?
     private var middle: CGFloat = 0
@@ -144,6 +146,7 @@ final class ExplainToolbar {
         model.elapsed = 0
         model.isPaused = false
         model.isPenOn = false
+        model.isTextOn = false
         model.isSaving = false
         model.savingLabel = "Saving"
         model.remaining = nil
@@ -313,6 +316,9 @@ final class ExplainToolbar {
         if button === penButton {
             return .init(title: model.isPenOn ? "Stop drawing" : "Draw", shortcut: Self.penShortcut)
         }
+        if button === textButton {
+            return .init(title: model.isTextOn ? "Stop writing" : "Write text", shortcut: ExplainPenKey.textShortcut)
+        }
         if button === restartButton {
             return .init(title: "Start over", shortcut: nil)
         }
@@ -382,6 +388,8 @@ final class ExplainToolbar {
         pauseButton?.symbol = model.isPaused ? "play.fill" : "pause.fill"
         penButton?.style = model.isPenOn ? .selected : .plain
         penButton?.isEnabled = model.canDraw && !model.isPaused && !model.isSaving
+        textButton?.style = model.isTextOn ? .selected : .plain
+        textButton?.isEnabled = model.canDraw && !model.isPaused && !model.isSaving
         let confirmingDiscard = model.confirming == .discard
         discardButton?.style = confirmingDiscard ? .warning : .plain
         discardButton?.label = confirmingDiscard ? "Delete" : nil
@@ -465,10 +473,12 @@ final class ExplainToolbar {
         chat.onRightClick = { [weak self, weak chat] in if let chat { self?.showChatMenu(from: chat) } }
         let pause = BarButton(kind: .icon("pause.fill"), side: side) { [weak self] in self?.tapped(.pause) }
         let pen = BarButton(kind: .icon("pencil.and.scribble"), side: side) { [weak self] in self?.tapped(.pen) }
+        let text = BarButton(kind: .icon("textformat"), side: side) { [weak self] in self?.tapped(.text) }
         let restart = BarButton(kind: .icon("arrow.counterclockwise"), side: side) { [weak self] in self?.tapped(.restart) }
         let discard = BarButton(kind: .icon("trash"), side: side) { [weak self] in self?.tapped(.discard) }
         (stopButton, pauseButton, penButton, restartButton, discardButton) = (stop, pause, pen, restart, discard)
         chatButton = chat
+        textButton = text
         for button in buttons {
             button.onHover = { [weak self, weak button] in
                 guard let self, let button, !self.model.isSaving, let content = self.tip(for: button) else { return }
@@ -482,7 +492,7 @@ final class ExplainToolbar {
         }
         buttons.forEach { syncTip(for: $0) }
 
-        let row = NSStackView(views: [stop, Divider(), pause, pen, Divider(), restart, discard, chat])
+        let row = NSStackView(views: [stop, Divider(), pause, pen, text, Divider(), restart, discard, chat])
         row.wantsLayer = true
         row.orientation = .horizontal
         row.spacing = 2
