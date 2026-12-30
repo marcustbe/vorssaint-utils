@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import AppKit
 import CoreAudio
 import CoreGraphics
 import Foundation
@@ -401,8 +402,16 @@ enum ExplainTests {
         suite.expect(ExplainSupport.frameFileName(index: 3, time: 75.4) == "03-1.15.jpg", "frame files sort by number")
         suite.expect(ExplainSupport.recordingFileName(folder: "2026-11-27_14.32.05") == "recording-2026-11-27_14.32.05.md", "the recording file is named after the take's date and time")
         suite.expect(ExplainLanguage.saved("nope") == .english, "an unknown language falls back to English")
-        suite.expect(ExplainPenKey.saved(nil) == .option && ExplainPenKey.saved("nope") == .option,
-                     "the pen key falls back to Option")
+        suite.expect(ExplainPenKey.saved(nil) == .control && ExplainPenKey.saved("nope") == .control,
+                     "the pen key falls back to Control")
+        for held: NSEvent.ModifierFlags in [.option, [.option, .shift], [.option, .command], [.option, .control], .shift, []] {
+            suite.expect(!ExplainPenKey.control.isHeld(in: held), "with the default key, \(held.rawValue) goes to the app underneath")
+        }
+        suite.expect(ExplainPenKey.control.isHeld(in: .control) && ExplainPenKey.control.isHeld(in: [.control, .shift]),
+                     "Control draws, with Shift too (lines that stick)")
+        suite.expect(ExplainPenKey.shift.isHeld(in: .shift) && !ExplainPenKey.shift.isHeld(in: [])
+                     && !ExplainPenKey.shift.isHeld(in: [.shift, .option]), "Shift as the pen key draws only on its own")
+        suite.expect(!ExplainPenKey.off.isHeld(in: []) && !ExplainPenKey.off.isHeld(in: .shift), "Off never draws")
         suite.expect(ExplainPenKey.off.flags == nil && ExplainPenKey.control.flags == .control,
                      "Off has no pen key; the others hold their own modifier")
         suite.expect(ExplainPenKey.option.symbol == "⌥" && ExplainPenKey.off.symbol == nil,

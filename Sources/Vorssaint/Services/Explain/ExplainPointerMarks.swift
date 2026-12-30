@@ -48,7 +48,7 @@ final class ExplainPointerHalo {
         ring.add(spin, forKey: "spin")
     }
 
-    /// A faint red fill while holding Option turns the pointer into a pen.
+    /// A faint red fill while the pen is on turns the pointer into a pen.
     func setPen(_ on: Bool) {
         ring?.fillColor = on ? Self.ringColor.withAlphaComponent(0.3).cgColor : nil
     }

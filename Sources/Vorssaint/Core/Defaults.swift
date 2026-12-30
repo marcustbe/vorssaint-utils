@@ -2039,7 +2039,7 @@ enum Defaults {
         DefaultsKey.captureExplainShortcut: GlobalShortcut.captureExplainDefault.storageValue,
         DefaultsKey.captureScreenshotsShortcut: GlobalShortcut.captureScreenshotsDefault.storageValue,
         DefaultsKey.captureExplainLanguage: ExplainLanguage.english.rawValue,
-        DefaultsKey.captureExplainPenKey: ExplainPenKey.option.rawValue,
+        DefaultsKey.captureExplainPenKey: ExplainPenKey.control.rawValue,
         DefaultsKey.captureExplainMutesSound: true,
         DefaultsKey.captureExplainWords: "Vorssaint, Explain, Ghost, Timeline, Outlier, Intent, Aside, Capture, Claude, Codex",
         DefaultsKey.captureSaveFolder: "",

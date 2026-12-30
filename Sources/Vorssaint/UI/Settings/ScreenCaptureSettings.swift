@@ -241,7 +241,7 @@ private struct CaptureSettingsSection: View {
     @AppStorage(DefaultsKey.captureSaveFolder) private var folder = ""
     @AppStorage(DefaultsKey.captureShutterSound) private var shutterSound = true
     @AppStorage(DefaultsKey.captureExplainLanguage) private var explainLanguage = ExplainLanguage.english.rawValue
-    @AppStorage(DefaultsKey.captureExplainPenKey) private var explainPenKey = ExplainPenKey.option.rawValue
+    @AppStorage(DefaultsKey.captureExplainPenKey) private var explainPenKey = ExplainPenKey.control.rawValue
     @AppStorage(DefaultsKey.captureExplainMutesSound) private var explainMutesSound = true
     @AppStorage(DefaultsKey.captureExplainWords) private var explainWords = ""
     @State private var editsExplainWords = false

@@ -98,14 +98,14 @@ final class ExplainToolbar {
 
     /// The headless probe puts the bar below the desktop picture.
     static var probeLevel: NSWindow.Level?
-    /// Above the screen's bottom edge (or the Dock), as low as Wispr Flow's pill.
-    private static let bottomGap: CGFloat = 8
+    /// Above the screen's bottom edge (or the Dock).
+    private static let bottomGap: CGFloat = 16
     private static let height: CGFloat = 48
     private static let inset: CGFloat = 6
     /// Clear room around the bar in its window, for its shadow and the rise
     /// as it fades in.
     private static let margin: CGFloat = 24
-    /// One above Wispr Flow's pill, which rests in the same place.
+    /// One above Wispr Flow's pill, which it overlaps.
     private static var level: NSWindow.Level {
         NSWindow.Level(rawValue: (probeLevel ?? .screenSaver).rawValue + 1)
     }

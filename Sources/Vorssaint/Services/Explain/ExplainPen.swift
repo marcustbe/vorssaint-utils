@@ -4,7 +4,7 @@
 import AppKit
 
 /// Draw on the screen while Explain records: toggle with `⇧D` (or the bar's pen
-/// button), or hold the pen key (Option unless changed in Settings › Capture)
+/// button), or hold the pen key (Control unless changed in Settings › Capture)
 /// and drag. The lines show in the recorded frames (a frame is taken just after
 /// each stroke) and fade a few seconds later. Lines drawn
 /// with Shift down stick until Shift is let go, which clears every line; see
@@ -29,7 +29,7 @@ final class ExplainPen {
     var onStroke: ((CGPoint, Bool) -> Void)?
     /// Letting go of Shift cleared lines since the last stroke's picture.
     private var inkCleared = false
-    /// Called when holding Option turns drawing on or off.
+    /// Called when holding the pen key turns drawing on or off.
     var onArmed: ((Bool) -> Void)?
 
     /// The headless probe puts the ink below the desktop picture.
@@ -57,7 +57,7 @@ final class ExplainPen {
     var onTextCancelled: (() -> Void)?
     /// The panel a tap-fed stroke is being drawn on.
     private var strokeView: InkView?
-    private var penKey: NSEvent.ModifierFlags?
+    private var penKey = ExplainPenKey.off
     /// On from the toolbar or a shortcut: draws or types without holding a key.
     var tool: ExplainTool? {
         didSet {
@@ -95,7 +95,7 @@ final class ExplainPen {
 
     func show() {
         hide()
-        penKey = ExplainPenKey.saved(UserDefaults.standard.string(forKey: DefaultsKey.captureExplainPenKey)).flags
+        penKey = ExplainPenKey.saved(UserDefaults.standard.string(forKey: DefaultsKey.captureExplainPenKey))
         for screen in NSScreen.screens {
             let panel = InkPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
@@ -231,8 +231,8 @@ final class ExplainPen {
             let views = panels.compactMap { $0.contentView as? InkView }
             if views.contains(where: \.hasStuckInk) { views.forEach { $0.letGo() } }
         }
-        // Not while typing: ⌥ is part of some letters.
-        let holdsKey = typingBox == nil && (penKey.map { flags.subtracting(.shift) == $0 } ?? false)
+        // Not while typing: ⇧ and ⌥ are part of letters.
+        let holdsKey = typingBox == nil && penKey.isHeld(in: flags)
         let wantsPen = tool == .pen || holdsKey
         let drawing = panels.contains { ($0.contentView as? InkView)?.isDrawing == true }
         let shouldArm = wantsPen || drawing

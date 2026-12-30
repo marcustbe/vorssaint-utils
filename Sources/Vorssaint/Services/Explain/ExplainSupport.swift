@@ -1130,10 +1130,13 @@ struct ExplainTools: Equatable {
 }
 
 /// The key held to draw on the screen while Explain records, or none.
+/// Never Option unless he picks it: ⌥-drag duplicates in Figma. Control's only
+/// job with the left button is ⌃-click, which the right button does too.
 enum ExplainPenKey: String, CaseIterable, Identifiable {
-    case option
     case control
+    case shift
     case command
+    case option
     case off
 
     var id: String { rawValue }
@@ -1143,18 +1146,28 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
         case .option: return "⌥ Option"
         case .control: return "⌃ Control"
         case .command: return "⌘ Command"
+        case .shift: return "⇧ Shift"
         case .off: return "Off"
         }
     }
 
-    /// The modifier that must be held (alone or with Shift); nil when the pen is off.
+    /// The modifier that must be held; nil when hold-to-draw is off.
     var flags: NSEvent.ModifierFlags? {
         switch self {
         case .option: return .option
         case .control: return .control
         case .command: return .command
+        case .shift: return .shift
         case .off: return nil
         }
+    }
+
+    /// Whether these keys draw: the pen key alone, or with Shift (lines that
+    /// stick). Any other modifier goes to the app underneath.
+    func isHeld(in flags: NSEvent.ModifierFlags) -> Bool {
+        guard let key = self.flags else { return false }
+        let held = flags.intersection([.option, .command, .control, .shift])
+        return held == key || held == key.union(.shift)
     }
 
     /// Short modifier glyph for tooltips; nil when Off.
@@ -1163,12 +1176,13 @@ enum ExplainPenKey: String, CaseIterable, Identifiable {
         case .option: return "⌥"
         case .control: return "⌃"
         case .command: return "⌘"
+        case .shift: return "⇧"
         case .off: return nil
         }
     }
 
     static func saved(_ value: String?) -> ExplainPenKey {
-        value.flatMap(ExplainPenKey.init(rawValue:)) ?? .option
+        value.flatMap(ExplainPenKey.init(rawValue:)) ?? .control
     }
 
     /// `⇧D` turns the pen on and off while recording.
