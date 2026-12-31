@@ -8,7 +8,8 @@ import Foundation
 /// sent, since a chat can't move later and needs its project's folder and
 /// instructions from the start. Asks Claude through its command line tool
 /// (2 to 3 s), with the words, apps, windows and pages of the recording, a
-/// short look at each project's folder and what the open chats are doing.
+/// short look at each project's folder and newest chats, and what the open
+/// chats are doing.
 enum ExplainSorter {
     struct Answer {
         /// Nil when it isn't clear.
@@ -28,8 +29,10 @@ enum ExplainSorter {
         let candidates = projects.filter { !$0.isNoProject }
         // Without his words, what a recording is for would be a guess.
         let chats = ExplainSupport.hasSpeech(markdown) ? chats.filter { !$0.waitingForInput } : []
+        let recent = await recentChats(candidates)
         let prompt = ExplainSupport.routingPrompt(markdown: markdown,
-                                                  projects: candidates.map { ($0, about($0)) }, chats: chats,
+                                                  projects: candidates.map { ($0, about($0, recent: recent[$0.id] ?? [])) },
+                                                  chats: chats,
                                                   titleRules: titleRules())
         do {
             let answer = try await ExplainGhost.runTool([
@@ -55,19 +58,29 @@ enum ExplainSorter {
         return rules.isEmpty ? "A short noun phrase of 4 words or fewer." : rules
     }
 
+    /// The names of each project's newest chats in Ghost, all asked for at
+    /// once. A project whose list doesn't come is sorted by its folders alone.
+    private static func recentChats(_ projects: [ExplainSupport.ChatProject]) async -> [String: [String]] {
+        await withTaskGroup(of: (String, [String]).self) { group in
+            for project in projects {
+                group.addTask { (project.id, await ExplainGhost.recentTitles(in: project)) }
+            }
+            var titles: [String: [String]] = [:]
+            for await (id, names) in group { titles[id] = names }
+            return titles
+        }
+    }
+
     /// The folders in the project (with the names in its channel and client
-    /// folders) and the start of each item in its `memory.md`.
-    private static func about(_ project: ExplainSupport.ChatProject) -> String {
+    /// folders) and the names of its newest chats.
+    private static func about(_ project: ExplainSupport.ChatProject, recent: [String]) -> String {
         guard let root = project.workspaceRoot.map({ URL(fileURLWithPath: $0) }) else { return "" }
         let names = folders(in: root).prefix(60).map { name in
             guard name.contains("Channels") || name.contains("Clients") else { return name }
             return "\(name) (\(folders(in: root.appendingPathComponent(name)).prefix(25).joined(separator: ", ")))"
         }
         var text = "Folders: " + names.joined(separator: ", ")
-        if let memory = try? String(contentsOf: root.appendingPathComponent("memory.md"), encoding: .utf8) {
-            let items = memory.split(separator: "\n").filter { $0.hasPrefix("- ") }.map { $0.prefix(220) }
-            text += "\nRecent work: " + items.joined(separator: " ").prefix(2500)
-        }
+        if !recent.isEmpty { text += "\nRecent chats: " + recent.joined(separator: "; ").prefix(2500) }
         return text
     }
 

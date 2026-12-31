@@ -115,6 +115,10 @@ enum ExplainTests {
         suite.expect(ExplainSupport.hasSpeech(recording)
                      && !ExplainSupport.hasSpeech("(No speech was heard.)\n\n![0:00](/a b/01.jpg)\nIn: Ghost"),
                      "a silent recording is told apart, so it never goes into a running chat")
+        let listed = Data(#"[{"title":"Pill","status":"x"},{"title":"Shorts"},{"title":"Pill"},{"title":"Old"}]"#.utf8)
+        suite.expect(ExplainSupport.recentTitles(json: listed, limit: 2) == ["Pill", "Shorts"]
+                     && ExplainSupport.recentTitles(json: Data("Ghost is closed".utf8)).isEmpty,
+                     "sorting gets each recent chat's name once, newest first")
         let saved = Data(#"[{"id":"1","title":"Code"}]"#.utf8)
         suite.expect((try? JSONDecoder().decode([ExplainSupport.ChatProject].self, from: saved)) == [code],
                      "a project list saved before folders were kept still opens")

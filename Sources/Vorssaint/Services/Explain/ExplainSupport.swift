@@ -70,6 +70,14 @@ enum ExplainSupport {
             .replacingOccurrences(of: #" ?\{[0-9]+\}"#, with: "", options: .regularExpression)
     }
 
+    /// The names in `t3 thread list --json`, newest first, each once.
+    static func recentTitles(json: Data, limit: Int = 30) -> [String] {
+        struct Chat: Decodable { var title: String }
+        var seen = Set<String>()
+        let names = ((try? JSONDecoder().decode([Chat].self, from: json)) ?? []).map { String($0.title.prefix(80)) }
+        return Array(names.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(limit))
+    }
+
     /// Asks a model where a recording belongs: in an open chat that is
     /// already on it, else in which project, and what a new chat about it is
     /// called. `about` describes a project: what is in its folder and what was

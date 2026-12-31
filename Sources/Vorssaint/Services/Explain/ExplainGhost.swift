@@ -45,6 +45,14 @@ enum ExplainGhost {
         }
     }
 
+    /// The names of a project's newest chats, each name once. Empty when Ghost
+    /// is closed or slow: they only help sorting.
+    static func recentTitles(in project: Project) async -> [String] {
+        guard let output = try? await run(["thread", "list", "--project", project.id, "--json"], timeout: 4),
+              let line = output.split(separator: "\n").last else { return [] }
+        return ExplainSupport.recentTitles(json: Data(line.utf8))
+    }
+
     /// Sends the recording. `project` set (he picked it): a new chat there.
     /// Nil: into the open chat that is already on it, else a new chat in the
     /// project it is about, else (`ExplainSorter` isn't sure) in "No project",
