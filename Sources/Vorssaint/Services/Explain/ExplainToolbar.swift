@@ -131,6 +131,8 @@ final class ExplainToolbar {
     private var voiceButton: BarButton?
     private var voiceWave: VoiceWave?
     private var voiceMeter = ExplainVoiceMeter()
+    private var voiceMotion = ExplainVoiceWave()
+    private var voiceLink: CADisplayLink?
     private var voiceTimer: Timer?
     private var chatButton: BarButton?
     private var pauseButton: BarButton?
@@ -364,10 +366,12 @@ final class ExplainToolbar {
             guard voiceTimer != nil else { return }
             voiceTimer?.invalidate()
             voiceTimer = nil
-            // Leaving: it fades out as it stands.
-            if !isClosing {
+            // Leaving: it fades out as it stands. Else it sinks away.
+            if isClosing {
+                stopVoiceLink()
+            } else {
                 voiceMeter.clear()
-                drawVoice(still: false)
+                moveVoice()
             }
             return
         }
@@ -376,6 +380,8 @@ final class ExplainToolbar {
         guard voiceTimer?.timeInterval != interval else { return }
         voiceTimer?.invalidate()
         voiceMeter.clear()
+        voiceMotion = ExplainVoiceWave()
+        drawVoice()
         // What was heard before is not news.
         _ = voiceLevels?()
         let timer = Timer(timeInterval: interval, repeats: true) { _ in
@@ -389,12 +395,36 @@ final class ExplainToolbar {
     private func stepVoice(still: Bool) {
         let heard = voiceLevels?() ?? []
         if still { voiceMeter.stepStill(heard) } else { voiceMeter.step(heard) }
-        drawVoice(still: still)
+        moveVoice()
     }
 
-    private func drawVoice(still: Bool) {
-        if voiceWave?.isHidden == false { voiceWave?.show(voiceMeter, still: still) }
-        if voiceButton?.isHidden == false { voiceButton?.wave?.show(voiceMeter, still: still) }
+    /// Moves the wave with the screen for as long as there is something to
+    /// move; silent, nothing runs but the 20 readings a second.
+    private func moveVoice() {
+        guard voiceLink == nil, !(voiceMotion.isFlat && voiceMeter.levels.allSatisfy { $0 == 0 }),
+              let view = panel?.contentView else { return }
+        let link = view.displayLink(target: FrameTicker { [weak self] in self?.tickVoice(by: $0) },
+                                    selector: #selector(FrameTicker.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        voiceLink = link
+    }
+
+    private func tickVoice(by interval: TimeInterval) {
+        voiceMotion.step(toward: voiceMeter.levels, by: interval,
+                         still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        drawVoice()
+        if voiceMotion.isFlat { stopVoiceLink() }
+    }
+
+    private func stopVoiceLink() {
+        voiceLink?.invalidate()
+        voiceLink = nil
+    }
+
+    private func drawVoice() {
+        if voiceWave?.isHidden == false { voiceWave?.show(voiceMotion) }
+        if voiceButton?.isHidden == false { voiceButton?.wave?.show(voiceMotion) }
     }
 
     private final class ActionItem: NSMenuItem {
@@ -531,8 +561,8 @@ final class ExplainToolbar {
             return
         }
         guard widthLink == nil, buttons.contains(where: { !$0.isWidthSettled }) else { return }
-        let link = view.displayLink(target: WidthTicker { [weak self] in self?.stepWidths(by: $0) },
-                                    selector: #selector(WidthTicker.tick(_:)))
+        let link = view.displayLink(target: FrameTicker { [weak self] in self?.stepWidths(by: $0) },
+                                    selector: #selector(FrameTicker.tick(_:)))
         link.add(to: .main, forMode: .common)
         widthLink = link
     }
@@ -564,7 +594,7 @@ final class ExplainToolbar {
     }
 
     /// The display link's target; the link keeps it alive.
-    private final class WidthTicker: NSObject {
+    private final class FrameTicker: NSObject {
         private let step: (TimeInterval) -> Void
         init(step: @escaping (TimeInterval) -> Void) { self.step = step }
         @objc func tick(_ link: CADisplayLink) {
@@ -644,7 +674,6 @@ final class ExplainToolbar {
         let wave = VoiceWave(look: .background, frame: NSRect(origin: .zero, size: frame.size))
         wave.autoresizingMask = [.width, .height]
         wave.isHidden = !Self.voiceDisplay.hasBackground
-        wave.avoided = voice
         voiceWave = wave
         let background: NSView
         if #available(macOS 26.0, *) {
@@ -799,24 +828,16 @@ private final class PillShadow: NSView {
     }
 }
 
-/// The live waveform of the recorded voice: round bars that grow with its
-/// loudness from the middle outwards. Silent, the button shows little dots and
-/// the one behind the bar nothing, so the bar stays clean. One shape layer, touched only when a bar really changed.
+/// The recorded voice, live. Behind the bar: one smooth, faint wave that fills
+/// it from the bottom, higher the louder he speaks; silent, it sinks away. On
+/// the button: five round bars, dots when silent. One shape layer each.
 private final class VoiceWave: NSView {
     enum Look { case background, button }
 
     private let look: Look
     private let shape = CAShapeLayer()
-    private var heights: [CGFloat] = []
-    private var levels = ExplainVoiceMeter()
-    private var still = false
-    /// No bars behind this view: the button draws the same voice itself.
-    weak var avoided: NSView?
+    private var motion = ExplainVoiceWave()
     var isDimmed = false { didSet { if isDimmed != oldValue { colour() } } }
-
-    private var barWidth: CGFloat { look == .background ? 3 : 2.5 }
-    private var pitch: CGFloat { look == .background ? 6 : 4.5 }
-    private var tallest: CGFloat { look == .background ? bounds.height * 0.7 : 18 }
 
     init(look: Look, frame: NSRect) {
         self.look = look
@@ -829,7 +850,7 @@ private final class VoiceWave: NSView {
         }
         layer?.addSublayer(shape)
         colour()
-        draw(force: true)
+        draw()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -838,7 +859,7 @@ private final class VoiceWave: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        draw(force: true)
+        draw()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -846,49 +867,55 @@ private final class VoiceWave: NSView {
         colour()
     }
 
-    func show(_ meter: ExplainVoiceMeter, still: Bool) {
-        levels = meter
-        self.still = still
-        draw(force: false)
+    func show(_ motion: ExplainVoiceWave) {
+        self.motion = motion
+        draw()
     }
 
     private func colour() {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let strength: CGFloat = look == .background ? (dark ? 0.12 : 0.11) : (isDimmed ? 0.3 : 0.85)
+        let strength: CGFloat = look == .background ? (dark ? 0.07 : 0.06) : (isDimmed ? 0.3 : 0.85)
         shape.fillColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(strength).cgColor
         // Blended, as `GlassFill`: a plain grey would muddy the glass.
         if look == .background { shape.compositingFilter = dark ? "plusL" : "plusD" }
         CATransaction.commit()
     }
 
-    private func draw(force: Bool) {
-        // Odd, so one bar sits in the middle.
-        let count = look == .button ? 5 : Int(bounds.width / pitch) / 2 * 2 + 1
-        // The button's outer bars stay lower, so it reads as one small mark.
-        let fall: [CGFloat] = look == .button ? [0.55, 0.8, 1, 0.8, 0.55] : []
-        let left = bounds.midX - CGFloat(count - 1) / 2 * pitch
-        let gap = avoided.flatMap { $0.isHidden ? nil : convert($0.bounds, from: $0).insetBy(dx: 2, dy: 0) }
-        let now = levels.bars(count, still: still).enumerated().map { index, level -> CGFloat in
-            let height = (CGFloat(level) * tallest * (fall.isEmpty ? 1 : fall[index]) * 2).rounded() / 2
-            guard look == .background else { return max(barWidth, height) }
-            let x = left + CGFloat(index) * pitch
-            return height < 1 || gap.map { $0.minX < x && x < $0.maxX } == true ? 0 : max(barWidth, height)
-        }
-        guard force || now != heights else { return }
-        heights = now
-        let path = CGMutablePath()
-        for (index, height) in now.enumerated() where height > 0 {
-            path.addRoundedRect(in: CGRect(x: left + CGFloat(index) * pitch - barWidth / 2, y: bounds.midY - height / 2,
-                                           width: barWidth, height: height),
-                                cornerWidth: barWidth / 2, cornerHeight: barWidth / 2)
-        }
+    private func draw() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shape.frame = bounds
-        shape.path = path
+        shape.path = motion.isFlat && look == .background ? nil : look == .background ? swell() : marks()
         CATransaction.commit()
+    }
+
+    private func swell() -> CGPath {
+        let path = CGMutablePath()
+        let half = bounds.width / 2
+        path.move(to: .zero)
+        // Close enough together to read as a curve.
+        for x in stride(from: 0, to: bounds.width + 3, by: 3) {
+            path.addLine(to: CGPoint(x: x, y: motion.height(at: x - half, half: half) * bounds.height))
+        }
+        path.addLine(to: CGPoint(x: bounds.width + 3, y: 0))
+        path.closeSubpath()
+        return path
+    }
+
+    private func marks() -> CGPath {
+        let path = CGMutablePath()
+        let width: CGFloat = 2.5, pitch: CGFloat = 4.5, tallest: CGFloat = 18
+        // The outer bars stay lower, so it reads as one small mark.
+        let fall: [CGFloat] = [1, 0.8, 0.55]
+        for place in -2...2 {
+            let height = max(width, motion.marks[abs(place)] * tallest * fall[abs(place)])
+            path.addRoundedRect(in: CGRect(x: bounds.midX + CGFloat(place) * pitch - width / 2,
+                                           y: bounds.midY - height / 2, width: width, height: height),
+                                cornerWidth: width / 2, cornerHeight: width / 2)
+        }
+        return path
     }
 }
 

@@ -1367,13 +1367,13 @@ enum ExplainVoiceDisplay: String, CaseIterable, Identifiable {
     static func saved(_ raw: String?) -> ExplainVoiceDisplay { raw.flatMap(Self.init) ?? .both }
 }
 
-/// What the bar's waveform draws: the loudness of the last seconds of the
-/// recorded voice, newest first, 0 (silent) to 1.
+/// The loudness of the recorded voice's last moments, newest first, 0 (silent)
+/// to 1. `ExplainVoiceWave` turns it into the movement on the bar.
 struct ExplainVoiceMeter {
-    /// One reading, and one bar, covers this long.
+    /// One reading covers this long.
     static let interval: TimeInterval = 0.05
-    /// More than any bar shows.
-    static let length = 80
+    /// More than the wave looks back.
+    static let length = 12
     /// Readings come two at a time; more waiting than this are late.
     private static let maximumWaiting = 4
     /// Steps without a reading before the wave runs flat.
@@ -1388,7 +1388,7 @@ struct ExplainVoiceMeter {
     /// is followed: down at once, up slowly so speech doesn't count as noise.
     private var noise: Float = -45
 
-    /// Moves the wave on by one bar, with the newly heard peaks (dB).
+    /// Moves on by one reading, with the newly heard peaks (dB).
     mutating func step(_ peaks: [Float]) {
         waiting += peaks
         if waiting.count > Self.maximumWaiting { waiting.removeFirst(waiting.count - Self.maximumWaiting) }
@@ -1425,18 +1425,64 @@ struct ExplainVoiceMeter {
         let floor = noise + 6
         return min(max((peak - floor) / (Self.loud - floor), 0), 1)
     }
+}
 
-    /// Bar heights (0 to 1) for `count` bars, the newest in the middle and
-    /// older ones outwards. `still` keeps one shape that only grows and
-    /// shrinks with the voice, for Reduce Motion.
-    func bars(_ count: Int, still: Bool) -> [Float] {
-        let middle = (count - 1) / 2
-        return (0..<max(count, 0)).map { index in
-            let away = abs(index - middle)
-            guard still else { return away < levels.count ? levels[away] : 0 }
-            let shape = 0.55 + 0.45 * abs(sin(Float(away) * 1.9 + 1.5))
-            return levels[0] * shape
+/// The movement between two readings, stepped once per screen frame: a swell
+/// that rises with the voice in the middle of the bar and runs out to its
+/// ends, and the button's bars. Everything eases, quick up and slow down, so
+/// nothing ever jumps from one reading to the next.
+struct ExplainVoiceWave {
+    /// Points from the middle of the bar to either end.
+    private static let points = 24
+    /// Each point trails the one before it by this, so a sound reaches the
+    /// ends after about 0.4 s, softer and rounder.
+    private static let trail: TimeInterval = 0.017
+
+    /// The swell, from the middle outwards (0 to 1).
+    private(set) var swell = [Double](repeating: 0, count: points)
+    /// The button's bars: the middle one, the two beside it, the outer two.
+    private(set) var marks = [Double](repeating: 0, count: 3)
+    private var lead = 0.0
+    private var time = 0.0
+
+    /// Nothing left to draw or move.
+    var isFlat: Bool { lead == 0 && swell.allSatisfy { $0 == 0 } && marks.allSatisfy { $0 == 0 } }
+
+    /// `still` (Reduce Motion) only grows and shrinks: nothing travels.
+    mutating func step(toward levels: [Float], by interval: TimeInterval, still: Bool) {
+        guard levels.count > 4 else { return }
+        if !still { time += interval }
+        // A fifth of a second together: syllables, not every peak. Lifted, so
+        // a normal voice fills the bar and a shout doesn't flood it.
+        let voice = pow(Double(levels[0] + levels[1] + levels[2] + levels[3]) / 4, 0.7)
+        lead = Self.eased(lead, to: voice, by: interval, up: 0.09, down: 0.3)
+        var ahead = lead
+        for index in swell.indices {
+            swell[index] = still ? lead : Self.eased(swell[index], to: ahead, by: interval,
+                                                     up: Self.trail, down: Self.trail)
+            ahead = swell[index]
         }
+        for index in marks.indices {
+            marks[index] = Self.eased(marks[index], to: Double(levels[still ? 0 : index * 2]), by: interval,
+                                      up: 0.05, down: 0.16)
+        }
+    }
+
+    /// How high the bar is filled (0 to 1) at `x` points from its middle, in a
+    /// bar that reaches `half` points to each side.
+    func height(at x: Double, half: Double) -> Double {
+        let place = min(abs(x) / max(half, 1), 1) * Double(swell.count - 1)
+        let index = min(Int(place), swell.count - 2)
+        let level = swell[index] + (swell[index + 1] - swell[index]) * (place - Double(index))
+        // Two slow waves against each other, so it never repeats visibly.
+        let crest = 0.62 * sin(x / 25 - time * 3.1) + 0.38 * sin(x / 15.5 + time * 2.2 + 1)
+        return level * (0.56 + 0.3 * crest)
+    }
+
+    private static func eased(_ value: Double, to target: Double, by interval: TimeInterval,
+                              up: TimeInterval, down: TimeInterval) -> Double {
+        let next = value + (target - value) * (1 - exp(-interval / (target > value ? up : down)))
+        return target == 0 && next < 0.003 ? 0 : next
     }
 }
 

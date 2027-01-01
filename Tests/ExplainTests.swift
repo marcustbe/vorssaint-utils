@@ -601,14 +601,38 @@ enum ExplainTests {
 
         meter.clear()
         meter.step([-12])
-        let bars = meter.bars(5, still: false)
-        suite.expect(bars[2] > 0.8 && bars[0] == 0 && bars[1] == bars[3], "the newest sound is in the middle")
         meter.stepStill([-50, -12, -50])
-        let still = meter.bars(5, still: true)
-        suite.expect(still.allSatisfy { $0 > 0.4 } && still[0] == still[4], "Reduce Motion keeps one shape that grows")
-        meter.stepStill([])
-        suite.expect(meter.bars(5, still: true) == [0, 0, 0, 0, 0] && meter.bars(0, still: false).isEmpty,
-                     "and is flat without a voice")
+        suite.expect(meter.levels[0] > 0.8, "Reduce Motion's slower readings keep the loudest sound")
+
+        var wave = ExplainVoiceWave()
+        let silent = [Float](repeating: 0, count: ExplainVoiceMeter.length)
+        let loud = [Float](repeating: 1, count: ExplainVoiceMeter.length)
+        func move(_ levels: [Float], _ seconds: Double, rate: Double = 60, still: Bool = false) -> Double {
+            var jump = 0.0
+            for _ in 0..<Int(seconds * rate) {
+                let before = stride(from: -190.0, through: 190, by: 10).map { wave.height(at: $0, half: 190) }
+                wave.step(toward: levels, by: 1 / rate, still: still)
+                let after = stride(from: -190.0, through: 190, by: 10).map { wave.height(at: $0, half: 190) }
+                jump = max(jump, zip(before, after).map { abs($0 - $1) }.max() ?? 0)
+            }
+            return jump
+        }
+        _ = move(silent, 0.5)
+        suite.expect(wave.isFlat && wave.height(at: 0, half: 190) == 0, "without a voice the wave is flat")
+        var jump = move(loud, 0.1)
+        suite.expect(wave.swell[0] > 0.4 && wave.swell[0] > wave.swell[23] * 3, "a sound rises in the middle first")
+        jump = max(jump, move(loud, 1))
+        let filled = stride(from: -190.0, through: 190, by: 5).map { wave.height(at: $0, half: 190) }
+        suite.expect(filled.allSatisfy { $0 > 0.2 && $0 < 0.9 }, "a voice fills the bar from end to end, never over it")
+        jump = max(jump, move(silent, 0.5))
+        suite.expect(jump < 0.13, "and never jumps from one frame to the next")
+        _ = move(silent, 3)
+        suite.expect(wave.isFlat, "it sinks away completely, so nothing keeps running")
+        _ = move(loud, 0.5, still: true)
+        let held = wave.height(at: 40, half: 190)
+        _ = move(loud, 3, still: true)
+        suite.expect(wave.swell[0] == wave.swell[23] && abs(wave.height(at: 40, half: 190) - held) < 0.03,
+                     "Reduce Motion: it only grows and shrinks, nothing travels")
 
         // The old mic covered up to 10.0 s; buffers are a tenth long.
         func join(_ end: TimeInterval) -> [Int] {
