@@ -1342,6 +1342,116 @@ struct ExplainMic: Equatable {
     }
 }
 
+/// Where the bar shows that your voice is heard (Settings › Capture).
+enum ExplainVoiceDisplay: String, CaseIterable, Identifiable {
+    case both, background, button, off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .both: return "Behind the bar and as a button"
+        case .background: return "Behind the bar"
+        case .button: return "As a button"
+        case .off: return "Off"
+        }
+    }
+
+    var hasBackground: Bool { self == .both || self == .background }
+    var hasButton: Bool { self == .both || self == .button }
+
+    init(background: Bool, button: Bool) {
+        self = background ? (button ? .both : .background) : (button ? .button : .off)
+    }
+
+    static func saved(_ raw: String?) -> ExplainVoiceDisplay { raw.flatMap(Self.init) ?? .both }
+}
+
+/// What the bar's waveform draws: the loudness of the last seconds of the
+/// recorded voice, newest first, 0 (silent) to 1.
+struct ExplainVoiceMeter {
+    /// One reading, and one bar, covers this long.
+    static let interval: TimeInterval = 0.05
+    /// More than any bar shows.
+    static let length = 80
+    /// Readings come two at a time; more waiting than this are late.
+    private static let maximumWaiting = 4
+    /// Steps without a reading before the wave runs flat.
+    private static let patience = 6
+    private static let silence: Float = -100
+    private static let loud: Float = -10
+
+    private(set) var levels = [Float](repeating: 0, count: length)
+    private var waiting: [Float] = []
+    private var missed = 0
+    /// The room's own noise (peak dB). Rooms and mics differ by 30 dB, so it
+    /// is followed: down at once, up slowly so speech doesn't count as noise.
+    private var noise: Float = -45
+
+    /// Moves the wave on by one bar, with the newly heard peaks (dB).
+    mutating func step(_ peaks: [Float]) {
+        waiting += peaks
+        if waiting.count > Self.maximumWaiting { waiting.removeFirst(waiting.count - Self.maximumWaiting) }
+        guard !waiting.isEmpty else {
+            missed += 1
+            // A late buffer holds the wave still; a mic that is gone flattens it.
+            if missed > Self.patience { push(0) }
+            return
+        }
+        missed = 0
+        push(level(waiting.removeFirst()))
+    }
+
+    /// As `step`, for a slower, calmer wave: the loudest of all that was heard.
+    mutating func stepStill(_ peaks: [Float]) {
+        waiting = []
+        push(peaks.map { level($0) }.max() ?? 0)
+    }
+
+    mutating func clear() {
+        levels = [Float](repeating: 0, count: Self.length)
+        waiting = []
+        missed = 0
+    }
+
+    private mutating func push(_ level: Float) {
+        levels.removeLast()
+        levels.insert(level, at: 0)
+    }
+
+    private mutating func level(_ peak: Float) -> Float {
+        guard peak > Self.silence else { return 0 }
+        noise = min(max(min(peak, noise + 0.1), -60), -34)
+        let floor = noise + 6
+        return min(max((peak - floor) / (Self.loud - floor), 0), 1)
+    }
+
+    /// Bar heights (0 to 1) for `count` bars, the newest in the middle and
+    /// older ones outwards. `still` keeps one shape that only grows and
+    /// shrinks with the voice, for Reduce Motion.
+    func bars(_ count: Int, still: Bool) -> [Float] {
+        let middle = (count - 1) / 2
+        return (0..<max(count, 0)).map { index in
+            let away = abs(index - middle)
+            guard still else { return away < levels.count ? levels[away] : 0 }
+            let shape = 0.55 + 0.45 * abs(sin(Float(away) * 1.9 + 1.5))
+            return levels[0] * shape
+        }
+    }
+}
+
+/// How the first sound of a newly picked mic joins the voice file, so the
+/// file stays as long as the take.
+enum ExplainMicSwitch {
+    /// Zeros to add (the old mic stopped earlier) or samples to drop from the
+    /// new buffer (the old mic already covered them).
+    static func join(coveredUntil end: TimeInterval, from start: TimeInterval, count: Int, rate: Double)
+        -> (silence: Int, skip: Int) {
+        let gap = Int(((start - end) * rate).rounded())
+        return gap >= 0 ? (gap, 0) : (0, min(-gap, count))
+    }
+}
+
 /// When a Bluetooth output is back in full quality after its mic was used.
 /// macOS keeps AirPods in call mode (24 kHz) for about three seconds after
 /// the mic closes; sound put back before that comes back sounding bad.

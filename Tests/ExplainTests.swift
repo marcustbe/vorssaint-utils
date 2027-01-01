@@ -568,5 +568,60 @@ enum ExplainTests {
         suite.expect(ExplainCallMode.isOver(elapsed: 7, sampleRate: 24_000, usedMic: true)
                      && ExplainCallMode.isOver(elapsed: 0, sampleRate: nil, usedMic: false),
                      "a mic another app keeps open doesn't leave the sound muted")
+
+        voice(suite)
+    }
+
+    static func voice(_ suite: TestSuite) {
+        var meter = ExplainVoiceMeter()
+        func hear(_ peak: Float, _ steps: Int) { for _ in 0..<steps { meter.step([peak]) } }
+        hear(-160, 20)
+        suite.expect(meter.levels.allSatisfy { $0 == 0 }, "digital silence is a flat wave")
+        hear(-37, 100)
+        suite.expect(meter.levels[0] == 0, "a noisy room's own sound is flat too")
+        hear(-20, 1)
+        let quiet = meter.levels[0]
+        hear(-12, 1)
+        suite.expect(quiet > 0.2 && meter.levels[0] > quiet && meter.levels[1] == quiet,
+                     "speech rises above the room, louder higher, and the wave moves on")
+        hear(-15, 200)
+        suite.expect(meter.levels[0] > 0.5, "ten seconds without a pause still count as speech")
+        hear(-70, 30)
+        hear(-35, 1)
+        suite.expect(meter.levels[0] > 0.3, "a soft voice shows in a quiet room")
+        hear(-15, 1)
+        let last = meter.levels[0]
+        for _ in 0..<4 { meter.step([]) }
+        suite.expect(meter.levels[0] == last, "a late buffer holds the wave")
+        for _ in 0..<90 { meter.step([]) }
+        suite.expect(meter.levels.allSatisfy { $0 == 0 }, "a mic that delivers nothing ends flat")
+        meter.step([-15, -15, -15, -15, -15, -15, -15, -160])
+        for _ in 0..<3 { meter.step([]) }
+        suite.expect(meter.levels[0] == 0 && meter.levels[1] > 0, "the wave never falls behind the voice")
+
+        meter.clear()
+        meter.step([-12])
+        let bars = meter.bars(5, still: false)
+        suite.expect(bars[2] > 0.8 && bars[0] == 0 && bars[1] == bars[3], "the newest sound is in the middle")
+        meter.stepStill([-50, -12, -50])
+        let still = meter.bars(5, still: true)
+        suite.expect(still.allSatisfy { $0 > 0.4 } && still[0] == still[4], "Reduce Motion keeps one shape that grows")
+        meter.stepStill([])
+        suite.expect(meter.bars(5, still: true) == [0, 0, 0, 0, 0] && meter.bars(0, still: false).isEmpty,
+                     "and is flat without a voice")
+
+        // The old mic covered up to 10.0 s; buffers are a tenth long.
+        func join(_ end: TimeInterval) -> [Int] {
+            let join = ExplainMicSwitch.join(coveredUntil: 10, from: end - 0.1, count: 2_400, rate: 24_000)
+            return [join.silence, join.skip]
+        }
+        suite.expect(join(10.04) == [0, 1_440] && join(10.1) == [0, 0] && join(10.35) == [6_000, 0]
+                     && join(9.9) == [0, 2_400],
+                     "a new mic's first sound joins at its own moment: overlap dropped, a gap filled")
+
+        suite.expect(ExplainVoiceDisplay.saved(nil) == .both && ExplainVoiceDisplay.saved("off") == .off
+                     && ExplainVoiceDisplay.allCases.allSatisfy {
+                         ExplainVoiceDisplay(background: $0.hasBackground, button: $0.hasButton) == $0
+                     }, "the waveform shows behind the bar and as a button unless he chose otherwise")
     }
 }

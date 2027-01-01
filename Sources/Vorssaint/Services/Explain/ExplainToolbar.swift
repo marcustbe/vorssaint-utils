@@ -45,7 +45,9 @@ final class ExplainClock: @unchecked Sendable {
 }
 
 /// The small bar that floats at the bottom of the screen while Explain
-/// records (after Loom's control bar): stop with the running time, stop and
+/// records (after Loom's control bar): stop with the running time, a live
+/// waveform of the recorded voice (behind the bar, and as a button that opens
+/// the microphone menu), stop and
 /// start a new Ghost chat with the recording, pause, pen, start over and throw away. It is left out of the frames, never takes
 /// the keyboard or comes forward, so the paste at the end still lands in
 /// the app you were in. Drag it from anywhere, its
@@ -57,8 +59,10 @@ final class ExplainToolbar {
         case stop, pause, pen, text, restart, discard
         /// Stop and start a new Ghost chat (nil: in the project open there).
         case newChat(ExplainGhost.Project?)
-        /// The project menu is about to open.
-        case choosingChat
+        /// A menu (project or microphone) is about to open.
+        case openingMenu
+        /// Record from this mic (its UID) from now on; nil is automatic.
+        case microphone(String?)
     }
 
     @MainActor
@@ -78,6 +82,8 @@ final class ExplainToolbar {
         }
         /// Set when the mic has sent only silence so far ("No sound from Booth Mic").
         var micWarning: String? { didSet { if micWarning != oldValue { onChange?() } } }
+        /// The mic the voice comes from.
+        var micName: String? { didSet { if micName != oldValue { onChange?() } } }
         /// The throw-away button waiting for its second click.
         var confirming: Action? { didSet { if confirming != oldValue { onChange?() } } }
         fileprivate var onChange: (() -> Void)?
@@ -86,6 +92,10 @@ final class ExplainToolbar {
     var onAction: ((Action) -> Void)?
     /// Ghost's projects and the one a new chat lands in by default.
     var chatProjects: (() -> (all: [ExplainGhost.Project], current: ExplainGhost.Project?))?
+    /// What the microphone menu lists.
+    var microphones: (() -> (mics: [ExplainMic], picked: String?, automatic: String?))?
+    /// The peaks (dB) recorded since it was last asked.
+    var voiceLevels: (() -> [Float])?
     var windowNumber: Int? { panel?.windowNumber }
     /// Both the bar and its tooltip panel, so ScreenCaptureKit excludes both.
     var windowNumbers: [Int] { [panel?.windowNumber, tooltip.windowNumber].compactMap { $0 } }
@@ -118,6 +128,10 @@ final class ExplainToolbar {
     private var isClosing = false
     private var confirmTimer: Timer?
     private var stopButton: BarButton?
+    private var voiceButton: BarButton?
+    private var voiceWave: VoiceWave?
+    private var voiceMeter = ExplainVoiceMeter()
+    private var voiceTimer: Timer?
     private var chatButton: BarButton?
     private var pauseButton: BarButton?
     private var penButton: BarButton?
@@ -125,7 +139,7 @@ final class ExplainToolbar {
     private var restartButton: BarButton?
     private var discardButton: BarButton?
     private var buttons: [BarButton] {
-        [stopButton, chatButton, pauseButton, penButton, textButton, restartButton, discardButton].compactMap { $0 }
+        [stopButton, voiceButton, chatButton, pauseButton, penButton, textButton, restartButton, discardButton].compactMap { $0 }
     }
     private var widthLink: CADisplayLink?
     private var middle: CGFloat = 0
@@ -169,6 +183,7 @@ final class ExplainToolbar {
         panel.ignoresMouseEvents = false
         fade(panel, open: true)
         panel.orderFrontRegardless()
+        syncVoice()
     }
 
     private func place(_ panel: NSPanel, at barOrigin: NSPoint) {
@@ -258,6 +273,7 @@ final class ExplainToolbar {
         model.confirming = nil
         guard let panel, panel.isVisible, !isClosing else { return }
         isClosing = true
+        syncVoice()
         panel.ignoresMouseEvents = true
         fade(panel, open: false) { [weak self] in
             MainActor.assumeIsolated {
@@ -273,7 +289,7 @@ final class ExplainToolbar {
     private func showChatMenu(from button: NSView) {
         tooltip.hideNow()
         guard let (projects, current) = chatProjects?(), !projects.isEmpty else { return }
-        onAction?(.choosingChat)
+        onAction?(.openingMenu)
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(.sectionHeader(title: "New chat in"))
@@ -283,6 +299,102 @@ final class ExplainToolbar {
             menu.addItem(item)
         }
         menu.popUp(positioning: menu.items.last, at: NSPoint(x: 0, y: button.bounds.maxY + 28), in: button)
+    }
+
+    /// Click on the waveform button: pick the microphone.
+    private func showMicMenu(from button: BarButton) {
+        tooltip.hideNow()
+        guard let (mics, picked, automatic) = microphones?() else { return }
+        onAction?(.openingMenu)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: "Microphone"))
+        func add(_ title: String, uid: String?) {
+            let item = ActionItem(title: title) { [weak self] in self?.tapped(.microphone(uid)) }
+            item.state = uid == picked ? .on : .off
+            menu.addItem(item)
+        }
+        add(automatic.map { "Automatic (\($0))" } ?? "Automatic", uid: nil)
+        mics.forEach { add($0.name, uid: $0.uid) }
+        menu.addItem(.separator())
+        let display = Self.voiceDisplay
+        let behind = ActionItem(title: "Waveform behind the bar") { [weak self] in
+            let changed = ExplainVoiceDisplay(background: !display.hasBackground, button: display.hasButton)
+            UserDefaults.standard.set(changed.rawValue, forKey: DefaultsKey.captureExplainVoiceDisplay)
+            self?.refresh()
+        }
+        behind.state = display.hasBackground ? .on : .off
+        menu.addItem(behind)
+        menu.addItem(ActionItem(title: "Sound Settings…") {
+            guard let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension?input") else { return }
+            NSWorkspace.shared.open(url)
+        })
+        menu.popUp(positioning: menu.items.last, at: NSPoint(x: 0, y: button.bounds.maxY + 28), in: button)
+        button.syncHover()
+    }
+
+    /// Said above the waveform button for a few seconds ("Couldn’t switch…").
+    func showMicNotice(_ text: String) {
+        guard let voiceButton, !voiceButton.isHidden, frame != nil else { return }
+        tooltip.showImmediately(for: voiceButton, content: .init(title: text, shortcut: nil), barFrame: frame)
+        micNotice = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.micNotice == text else { return }
+                self.micNotice = nil
+                self.tooltip.unhover(button: voiceButton)
+            }
+        }
+    }
+
+    private var micNotice: String?
+
+    private static var voiceDisplay: ExplainVoiceDisplay {
+        .saved(UserDefaults.standard.string(forKey: DefaultsKey.captureExplainVoiceDisplay))
+    }
+
+    /// Runs the waveform while there is a voice to show, and only then: not
+    /// while paused, saving, off screen or switched off.
+    private func syncVoice() {
+        let display = Self.voiceDisplay
+        voiceWave?.isHidden = !display.hasBackground
+        voiceButton?.isHidden = !display.hasButton
+        let runs = display != .off && !model.isPaused && !model.isSaving && !isClosing && panel?.isVisible == true
+        guard runs else {
+            guard voiceTimer != nil else { return }
+            voiceTimer?.invalidate()
+            voiceTimer = nil
+            // Leaving: it fades out as it stands.
+            if !isClosing {
+                voiceMeter.clear()
+                drawVoice(still: false)
+            }
+            return
+        }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let interval = still ? 0.2 : ExplainVoiceMeter.interval
+        guard voiceTimer?.timeInterval != interval else { return }
+        voiceTimer?.invalidate()
+        voiceMeter.clear()
+        // What was heard before is not news.
+        _ = voiceLevels?()
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in self?.stepVoice(still: still) }
+        }
+        timer.tolerance = interval / 5
+        RunLoop.main.add(timer, forMode: .common)
+        voiceTimer = timer
+    }
+
+    private func stepVoice(still: Bool) {
+        let heard = voiceLevels?() ?? []
+        if still { voiceMeter.stepStill(heard) } else { voiceMeter.step(heard) }
+        drawVoice(still: still)
+    }
+
+    private func drawVoice(still: Bool) {
+        if voiceWave?.isHidden == false { voiceWave?.show(voiceMeter, still: still) }
+        if voiceButton?.isHidden == false { voiceButton?.wave?.show(voiceMeter, still: still) }
     }
 
     private final class ActionItem: NSMenuItem {
@@ -309,6 +421,9 @@ final class ExplainToolbar {
         if button === stopButton {
             let label = model.micWarning.map { "\($0) Stop & copy" } ?? "Stop & copy"
             return .init(title: label, shortcut: Self.stopShortcut)
+        }
+        if button === voiceButton {
+            return .init(title: micNotice ?? model.micName ?? "Microphone", shortcut: nil)
         }
         if button === pauseButton {
             return .init(title: model.isPaused ? "Resume" : "Pause", shortcut: ExplainPenKey.pauseShortcut)
@@ -380,6 +495,8 @@ final class ExplainToolbar {
         stopButton?.dimmedTitle = model.isPaused || model.isSaving
         stopButton?.isBusy = model.isSaving
         stopButton?.isEnabled = !model.isSaving
+        voiceButton?.isEnabled = !model.isSaving
+        syncVoice()
         chatButton?.isEnabled = !model.isSaving
         chatButton?.style = !model.isSaving ? .selected : .plain
         pauseButton?.isEnabled = !model.isSaving
@@ -471,12 +588,17 @@ final class ExplainToolbar {
         let stop = BarButton(kind: .stop, side: side) { [weak self] in self?.tapped(.stop) }
         let chat = BarButton(kind: .send, side: side) { [weak self] in self?.tapped(.newChat(nil)) }
         chat.onRightClick = { [weak self, weak chat] in if let chat { self?.showChatMenu(from: chat) } }
+        let voice = BarButton(kind: .voice, side: side) { [weak self] in
+            if let self, let button = self.voiceButton { self.showMicMenu(from: button) }
+        }
         let pause = BarButton(kind: .icon("pause.fill"), side: side) { [weak self] in self?.tapped(.pause) }
         let pen = BarButton(kind: .icon("pencil.and.scribble"), side: side) { [weak self] in self?.tapped(.pen) }
         let text = BarButton(kind: .icon("textformat"), side: side) { [weak self] in self?.tapped(.text) }
         let restart = BarButton(kind: .icon("arrow.counterclockwise"), side: side) { [weak self] in self?.tapped(.restart) }
         let discard = BarButton(kind: .icon("trash"), side: side) { [weak self] in self?.tapped(.discard) }
         (stopButton, pauseButton, penButton, restartButton, discardButton) = (stop, pause, pen, restart, discard)
+        voiceButton = voice
+        voice.isHidden = !Self.voiceDisplay.hasButton
         chatButton = chat
         textButton = text
         for button in buttons {
@@ -492,7 +614,7 @@ final class ExplainToolbar {
         }
         buttons.forEach { syncTip(for: $0) }
 
-        let row = NSStackView(views: [stop, Divider(), pause, pen, text, Divider(), restart, discard, chat])
+        let row = NSStackView(views: [stop, voice, Divider(), pause, pen, text, Divider(), restart, discard, chat])
         row.wantsLayer = true
         row.orientation = .horizontal
         row.spacing = 2
@@ -519,12 +641,18 @@ final class ExplainToolbar {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
+        let wave = VoiceWave(look: .background, frame: NSRect(origin: .zero, size: frame.size))
+        wave.autoresizingMask = [.width, .height]
+        wave.isHidden = !Self.voiceDisplay.hasBackground
+        wave.avoided = voice
+        voiceWave = wave
         let background: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: frame)
             glass.cornerRadius = Self.height / 2
             let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
             glass.contentView = content
+            content.addSubview(wave)
             content.addSubview(row)
             background = glass
             pin(row, to: content)
@@ -536,6 +664,7 @@ final class ExplainToolbar {
             effect.layer?.cornerRadius = Self.height / 2
             effect.layer?.cornerCurve = .continuous
             effect.layer?.masksToBounds = true
+            effect.addSubview(wave)
             effect.addSubview(row)
             background = effect
             pin(row, to: effect)
@@ -670,10 +799,103 @@ private final class PillShadow: NSView {
     }
 }
 
+/// The live waveform of the recorded voice: round bars that grow with its
+/// loudness from the middle outwards. Silent, the button shows little dots and
+/// the one behind the bar nothing, so the bar stays clean. One shape layer, touched only when a bar really changed.
+private final class VoiceWave: NSView {
+    enum Look { case background, button }
+
+    private let look: Look
+    private let shape = CAShapeLayer()
+    private var heights: [CGFloat] = []
+    private var levels = ExplainVoiceMeter()
+    private var still = false
+    /// No bars behind this view: the button draws the same voice itself.
+    weak var avoided: NSView?
+    var isDimmed = false { didSet { if isDimmed != oldValue { colour() } } }
+
+    private var barWidth: CGFloat { look == .background ? 3 : 2.5 }
+    private var pitch: CGFloat { look == .background ? 6 : 4.5 }
+    private var tallest: CGFloat { look == .background ? bounds.height * 0.7 : 18 }
+
+    init(look: Look, frame: NSRect) {
+        self.look = look
+        super.init(frame: frame)
+        wantsLayer = true
+        if look == .background {
+            layer?.cornerRadius = frame.height / 2
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+        }
+        layer?.addSublayer(shape)
+        colour()
+        draw(force: true)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        draw(force: true)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colour()
+    }
+
+    func show(_ meter: ExplainVoiceMeter, still: Bool) {
+        levels = meter
+        self.still = still
+        draw(force: false)
+    }
+
+    private func colour() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let strength: CGFloat = look == .background ? (dark ? 0.12 : 0.11) : (isDimmed ? 0.3 : 0.85)
+        shape.fillColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(strength).cgColor
+        // Blended, as `GlassFill`: a plain grey would muddy the glass.
+        if look == .background { shape.compositingFilter = dark ? "plusL" : "plusD" }
+        CATransaction.commit()
+    }
+
+    private func draw(force: Bool) {
+        // Odd, so one bar sits in the middle.
+        let count = look == .button ? 5 : Int(bounds.width / pitch) / 2 * 2 + 1
+        // The button's outer bars stay lower, so it reads as one small mark.
+        let fall: [CGFloat] = look == .button ? [0.55, 0.8, 1, 0.8, 0.55] : []
+        let left = bounds.midX - CGFloat(count - 1) / 2 * pitch
+        let gap = avoided.flatMap { $0.isHidden ? nil : convert($0.bounds, from: $0).insetBy(dx: 2, dy: 0) }
+        let now = levels.bars(count, still: still).enumerated().map { index, level -> CGFloat in
+            let height = (CGFloat(level) * tallest * (fall.isEmpty ? 1 : fall[index]) * 2).rounded() / 2
+            guard look == .background else { return max(barWidth, height) }
+            let x = left + CGFloat(index) * pitch
+            return height < 1 || gap.map { $0.minX < x && x < $0.maxX } == true ? 0 : max(barWidth, height)
+        }
+        guard force || now != heights else { return }
+        heights = now
+        let path = CGMutablePath()
+        for (index, height) in now.enumerated() where height > 0 {
+            path.addRoundedRect(in: CGRect(x: left + CGFloat(index) * pitch - barWidth / 2, y: bounds.midY - height / 2,
+                                           width: barWidth, height: height),
+                                cornerWidth: barWidth / 2, cornerHeight: barWidth / 2)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.frame = bounds
+        shape.path = path
+        CATransaction.commit()
+    }
+}
+
 /// One round button of the bar: an SF Symbol, or the red stop dot with the
 /// running time, or the round send arrow. Hover and press fills as on Vorssaint's other panels.
 private final class BarButton: NSView {
-    enum Kind { case icon(String), stop, send }
+    enum Kind { case icon(String), stop, send, voice }
     enum Style { case plain, selected, warning }
 
     var symbol: String = "" { didSet { if symbol != oldValue { needsDisplay = true } } }
@@ -685,7 +907,15 @@ private final class BarButton: NSView {
     }
     var dimmedTitle = false { didSet { if dimmedTitle != oldValue { needsDisplay = true } } }
     var style: Style = .plain { didSet { if style != oldValue { needsDisplay = true } } }
-    var isEnabled = true { didSet { if isEnabled != oldValue { needsDisplay = true } } }
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            needsDisplay = true
+            wave?.isDimmed = !isEnabled
+        }
+    }
+    /// The voice button's picture.
+    private(set) var wave: VoiceWave?
     /// Text beside the icon ("Delete"); widens the button.
     var label: String? {
         didSet {
@@ -737,9 +967,15 @@ private final class BarButton: NSView {
         switch kind {
         case .icon(let name): symbol = name
         case .send: symbol = "arrow.up"
-        case .stop: break
+        case .stop, .voice: break
         }
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        if case .voice = kind {
+            let wave = VoiceWave(look: .button, frame: bounds)
+            wave.autoresizingMask = [.width, .height]
+            addSubview(wave)
+            self.wave = wave
+        }
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
     }
@@ -794,7 +1030,7 @@ private final class BarButton: NSView {
             guard let label else { return side }
             let text = (label as NSString).size(withAttributes: [.font: Self.labelFont]).width
             return (12 + 16 + 5 + text + 14).rounded(.up)
-        case .send:
+        case .send, .voice:
             return side
         case .stop:
             // Hugs the time, whose digits are all as wide: the bar only grows
@@ -820,6 +1056,12 @@ private final class BarButton: NSView {
     override func mouseExited(with event: NSEvent) {
         hovering = false
         onHoverEnd?()
+    }
+
+    /// After a menu, which keeps the pointer's leaving to itself.
+    func syncHover() {
+        guard let window else { return }
+        hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -870,6 +1112,8 @@ private final class BarButton: NSView {
         // A label shows as far as the button has grown for it.
         if !isWidthSettled { shape.addClip() }
         switch kind {
+        case .voice:
+            break
         case .stop:
             let dot = NSRect(x: 6, y: (bounds.height - 24) / 2, width: 24, height: 24)
             if isBusy {

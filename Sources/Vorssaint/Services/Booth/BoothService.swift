@@ -171,10 +171,11 @@ final class BoothService: ObservableObject {
     /// Mic and Booth Mic is switched off, nothing writes to it and it only
     /// gives silence (Explain takes on 2026-12-22 came out silent that way),
     /// so the processing runs for the recording. Returns true when it took
-    /// a hold, which `releaseRecording` gives back.
-    func holdForRecording() -> Bool {
+    /// a hold, which `releaseRecording` gives back. `uid`: the mic the
+    /// recording picked itself, nil for the default input.
+    func holdForRecording(from uid: String? = nil) -> Bool {
         // Already running (switched on): it carries sound by itself.
-        guard Self.isDefaultInput, !running else { return false }
+        guard uid.map({ $0 == BoothCA.boothMicUID }) ?? Self.isDefaultInput, !running else { return false }
         refreshDevices()
         pickInputIfNeeded()
         recordingHolds += 1

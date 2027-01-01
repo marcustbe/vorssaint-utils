@@ -145,5 +145,6 @@ enum CaptureStrings {
     static let explainWords = "Names Explain should know"
     static let explainWordsEdit = "Edit…"
     static let explainWordsHint = "Names and Danish words, separated by commas"
+    static let explainVoiceDisplay = "Show my voice while recording"
     static let explainMutesSound = "Mute sound while Explain records"
 }

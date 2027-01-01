@@ -71,6 +71,9 @@ final class ExplainRecorder {
     private var micName: String?
     /// Any sample above digital silence this take.
     private var heardSound = false
+    /// The same for the mic in use, and when (recording time) it took over.
+    private var micHeard = false
+    private var micSince: TimeInterval = 0
     private var clickMonitor: Any?
     private var tickTimer: Timer?
     private var workFolder: URL?
@@ -109,6 +112,8 @@ final class ExplainRecorder {
         Self.isMade = true
         toolbar.onAction = { [weak self] action in self?.handle(action) }
         toolbar.chatProjects = { (ExplainGhost.knownProjects, nil) }
+        toolbar.microphones = { ExplainMicrophone.menu() }
+        toolbar.voiceLevels = { [weak self] in self?.audio?.takeLevels() ?? [] }
     }
 
     /// At launch: recovers unfinished takes, if there are any.
@@ -248,18 +253,24 @@ final class ExplainRecorder {
                 voiceName = name
             }
         } else if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
-            if !holdsBoothMic { holdsBoothMic = BoothService.shared.holdForRecording() }
             let microphone = ExplainMicrophone.choose()
+            holdBoothMic(for: microphone)
             micName = microphone.name
             if let recorder = ExplainVoiceRecorder(url: work.appendingPathComponent(ExplainJournal.voiceFile),
                                                    microphone: microphone,
                                                    silentUntil: quietAt ?? .infinity) {
+                recorder.onSwitch = { [weak self] switched in
+                    MainActor.assumeIsolated { self?.microphoneSwitched(switched) }
+                }
                 audio = recorder
                 micName = recorder.microphone.name
                 voiceName = ExplainJournal.voiceFile
             }
         }
         heardSound = voiceFileOverride != nil
+        micHeard = heardSound
+        micSince = 0
+        toolbar.model.micName = micName
         toolbar.model.micWarning = nil
         colorPicks = []
         appNotes = []
@@ -414,14 +425,54 @@ final class ExplainRecorder {
     /// take isn't lost to it. Room noise alone counts as sound.
     private func checkMicLevel(elapsed: TimeInterval) {
         guard let audio, clock?.isPaused == false else { return }
-        if audio.recoverIfStalled() { micName = audio.microphone.name }
-        guard !heardSound else { return }
+        if audio.recoverIfStalled() {
+            micName = audio.microphone.name
+            toolbar.model.micName = micName
+        }
+        guard !micHeard else { return }
         if ExplainSupport.isAboveSilence(peakDecibels: audio.takePeakDecibels()) {
             heardSound = true
+            micHeard = true
             toolbar.model.micWarning = nil
-        } else if elapsed >= ExplainSupport.silentMicWarningDelay {
+        } else if elapsed - micSince >= ExplainSupport.silentMicWarningDelay {
             toolbar.model.micWarning = ExplainSupport.silentMicWarning(micName)
         }
+    }
+
+    /// He picked a mic in the bar's menu (nil: automatic). It is kept for the
+    /// next recordings too, and used while it is connected. Only Explain
+    /// records from it: the Mac's own input stays as it is.
+    private func pickMicrophone(_ uid: String?) {
+        let before = UserDefaults.standard.string(forKey: DefaultsKey.captureExplainMic)
+        UserDefaults.standard.set(uid ?? "", forKey: DefaultsKey.captureExplainMic)
+        guard let audio else { return }
+        micBeforePick = before
+        let microphone = ExplainMicrophone.choose()
+        holdBoothMic(for: microphone)
+        if !audio.change(to: microphone) { microphoneSwitched(false) }
+    }
+
+    /// What to go back to when the picked mic sends nothing.
+    private var micBeforePick: String?
+
+    private func microphoneSwitched(_ switched: Bool) {
+        guard let audio else { return }
+        if switched {
+            micName = audio.microphone.name
+            toolbar.model.micName = micName
+            toolbar.model.micWarning = nil
+            micHeard = false
+            micSince = clock?.elapsed(at: ProcessInfo.processInfo.systemUptime) ?? 0
+        } else {
+            UserDefaults.standard.set(micBeforePick ?? "", forKey: DefaultsKey.captureExplainMic)
+            toolbar.showMicNotice("That microphone didn’t start. Still using \(micName ?? "the one before").")
+        }
+    }
+
+    /// Booth Mic only carries sound while its processing runs.
+    private func holdBoothMic(for microphone: ExplainMicrophone.Choice) {
+        guard !holdsBoothMic else { return }
+        holdsBoothMic = BoothService.shared.holdForRecording(from: microphone.pinnedUID)
     }
 
     // MARK: - Toolbar
@@ -431,7 +482,8 @@ final class ExplainRecorder {
         switch action {
         case .stop: stop()
         case .newChat(let project): stop(sendingTo: .some(project))
-        case .choosingChat: tools.putAway()
+        case .openingMenu: tools.putAway()
+        case .microphone(let uid): pickMicrophone(uid)
         case .pause: setPaused(!(clock?.isPaused ?? false))
         case .pen: tools.tap(.pen)
         case .text: tools.tap(.text)

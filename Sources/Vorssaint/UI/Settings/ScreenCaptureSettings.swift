@@ -243,6 +243,7 @@ private struct CaptureSettingsSection: View {
     @AppStorage(DefaultsKey.captureExplainLanguage) private var explainLanguage = ExplainLanguage.english.rawValue
     @AppStorage(DefaultsKey.captureExplainPenKey) private var explainPenKey = ExplainPenKey.control.rawValue
     @AppStorage(DefaultsKey.captureExplainMutesSound) private var explainMutesSound = true
+    @AppStorage(DefaultsKey.captureExplainVoiceDisplay) private var explainVoiceDisplay = ExplainVoiceDisplay.both.rawValue
     @AppStorage(DefaultsKey.captureExplainWords) private var explainWords = ""
     @State private var editsExplainWords = false
 
@@ -289,6 +290,9 @@ private struct CaptureSettingsSection: View {
             Text(CaptureStrings.explainPenToggleCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Picker(CaptureStrings.explainVoiceDisplay, selection: $explainVoiceDisplay) {
+                ForEach(ExplainVoiceDisplay.allCases) { Text($0.title).tag($0.rawValue) }
+            }
             Toggle(CaptureStrings.explainMutesSound, isOn: $explainMutesSound)
             Toggle(CaptureStrings.shortcutsToggle, isOn: $shortcutsEnabled)
                 .onChange(of: shortcutsEnabled) { _, _ in service.syncWithPreferences() }
